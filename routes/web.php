@@ -1,81 +1,234 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+
+// Controllers
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CustomerAuthController;
+use App\Http\Controllers\ServicePricingController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\MpesaController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\SettingController;
+use App\Http\Controllers\ContactMessageController;
+use App\Http\Controllers\BranchController;
+use App\Http\Controllers\StaffController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\PasswordResetController;
+use App\Http\Controllers\CustomerPasswordResetController;
+use App\Http\Controllers\GoogleAuthController;
+use App\Http\Controllers\ExpenseController;
+use App\Http\Controllers\InventoryController;
+use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\NewsletterController;
+use App\Http\Controllers\ReportController;
+use App\Http\Controllers\ReviewController;
 
 /*
 |--------------------------------------------------------------------------
-| Web Routes
+| 1. FRONTEND WEBSITE ROUTES (Blade Monolith)
 |--------------------------------------------------------------------------
-|
-| Here is where you can register web routes for your application.
-|
 */
 
-// --- 1. API HEALTH CHECK (Default Route) ---
 Route::get('/', function () {
-    return response()->json([
-        'app' => 'Freshmark Dry Cleaners API',
-        'status' => 'active',
-        'timestamp' => now()->toIso8601String(),
-    ]);
+    return view('welcome');
 });
 
-// --- 2. CLEAR CACHE (Temporary Route) ---
-Route::get('/clear-cache', function() {
-    Artisan::call('optimize:clear');
-    return "Cache cleared successfully!";
+Route::get('/about', function () {
+    return view('about');
 });
 
-// --- 3. CPANEL DEPLOYMENT & MAINTENANCE TASKS ---
-// Usage: https://api.freshmarkdrycleaners.co.ke/run-cpanel-tasks?token=your_secure_random_string_here
-Route::get('/run-cpanel-tasks', function (Request $request) {
+Route::get('/services', function () {
+    $services = DB::table('service_types')->get();
+    return view('services', compact('services'));
+});
+
+Route::get('/service', function (Request $request) {
+    $id = $request->query('id');
+    $service = DB::table('service_types')->where('id', $id)->first();
+    if (!$service) abort(404);
     
-    // IMPORTANT: Change this to your hard-to-guess password/string!
-    $secretToken = 'your_secure_random_string_here'; 
+    return view('service-details', compact('service'));
+});
 
-    if ($request->query('token') !== $secretToken) {
-        return response()->json(['error' => 'Unauthorized access. Invalid token.'], 401);
-    }
 
-    try {
-        // Clear all caches
-        Artisan::call('cache:clear');
-        Artisan::call('config:clear');
-        Artisan::call('route:clear');
-        Artisan::call('view:clear');
-        
-        // Create the public storage symlink for uploaded images/documents
-        Artisan::call('storage:link');
+/*
+|--------------------------------------------------------------------------
+| 2. BACKEND API & DASHBOARD ROUTES (Prefixed with /api)
+|--------------------------------------------------------------------------
+| We wrap these in an 'api' prefix so they don't conflict with the 
+| frontend URLs. e.g., Blade uses /services, POS uses /api/services.
+*/
 
-        // Automatically add long_description and gallery columns to service_types
-        Schema::table('service_types', function (Blueprint $table) {
-            if (!Schema::hasColumn('service_types', 'long_description')) {
-                $table->longText('long_description')->nullable()->after('description');
-            }
-            if (!Schema::hasColumn('service_types', 'gallery')) {
-                $table->json('gallery')->nullable()->after('image_url');
-            }
+Route::prefix('api')->group(function () {
+
+    // --- TEMPORARY SETUP ROUTES ---
+    Route::get('/setup-newsletter-table', function () {
+        if (!Schema::hasTable('newsletter_subscribers')) {
+            Schema::create('newsletter_subscribers', function (Blueprint $table) {
+                $table->id();
+                $table->string('email')->unique();
+                $table->timestamps();
+            });
+            return 'Newsletter table created successfully!';
+        }
+        return 'Newsletter table already exists.';
+    });
+
+    Route::get('/setup-reviews-table', function () {
+        if (!Schema::hasTable('reviews')) {
+            Schema::create('reviews', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('customer_id')->constrained()->cascadeOnDelete();
+                $table->foreignId('order_id')->nullable()->constrained()->nullOnDelete();
+                $table->tinyInteger('rating'); // 1 to 5 stars
+                $table->text('comment')->nullable();
+                $table->timestamps();
+            });
+            return 'Reviews table created successfully!';
+        }
+        return 'Reviews table already exists.';
+    });
+
+    // --- PUBLIC DATA & CALLBACKS ---
+    Route::get('/services', [ServicePricingController::class, 'index']);
+    Route::get('/settings', [SettingController::class, 'index']);
+    Route::get('/services/{id}', [ServicePricingController::class, 'show']);
+
+    Route::post('/contact', [ContactMessageController::class, 'store']);
+    Route::post('/contact-messages', [ContactMessageController::class, 'store']);
+    Route::post('/mpesa/callback', [MpesaController::class, 'callback']);
+    Route::post('/newsletter-subscriptions', [NewsletterController::class, 'store']);
+
+    // --- GOOGLE OAUTH ---
+    Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect']);
+    Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback']);
+
+    // --- STAFF AUTHENTICATION ---
+    Route::post('/staff/login', [AuthController::class, 'login']);
+    Route::post('/staff/forgot-password', [PasswordResetController::class, 'sendResetLink']);
+    Route::post('/staff/reset-password', [PasswordResetController::class, 'resetPassword']);
+    Route::post('/admin/forgot-password', [PasswordResetController::class, 'sendResetLink']);
+    Route::post('/admin/reset-password', [PasswordResetController::class, 'resetPassword']);
+
+    // --- CUSTOMER AUTHENTICATION ---
+    Route::post('/customer/register', [CustomerAuthController::class, 'register']);
+    Route::post('/customer/login', [CustomerAuthController::class, 'login']);
+    Route::post('/customer/forgot-password', [CustomerPasswordResetController::class, 'sendResetLink']);
+    Route::post('/customer/reset-password', [CustomerPasswordResetController::class, 'resetPassword']);
+    Route::get('/customer/email/verify/{id}/{hash}', [CustomerAuthController::class, 'verifyEmail'])->name('verification.verify');
+
+    // --- PROTECTED ROUTES (Requires Login Token) ---
+    Route::middleware('auth:sanctum')->group(function () {
+
+        // 🟡 BUSINESS OWNER & STORE MANAGER (Super Admin & Admin)
+        Route::middleware('role:super_admin,admin')->group(function () {
+            
+            // Branch Management
+            Route::get('/admin/branches', [BranchController::class, 'index']);
+            Route::post('/admin/branches', [BranchController::class, 'store']);
+            Route::put('/admin/branches/{id}', [BranchController::class, 'update']);
+            Route::delete('/admin/branches/{id}', [BranchController::class, 'destroy']);
+
+            // Staff Management
+            Route::get('/admin/staff', [StaffController::class, 'index']);
+            Route::post('/admin/staff', [StaffController::class, 'store']);
+            Route::put('/admin/staff/{id}', [StaffController::class, 'update']);
+            Route::delete('/admin/staff/{id}', [StaffController::class, 'destroy']);
+
+            // Services & Pricing
+            Route::post('/admin/services', [ServicePricingController::class, 'storeService']);
+            Route::post('/admin/services/bulk-delete', [ServicePricingController::class, 'bulkDelete']);
+            Route::match(['put', 'post'], '/admin/services/{id}', [ServicePricingController::class, 'updateService']);
+            Route::delete('/admin/services/{id}', [ServicePricingController::class, 'destroy']);
+            Route::post('/admin/services/{id}/pricing', [ServicePricingController::class, 'storePricing']);
+            Route::delete('/admin/services/{serviceId}/pricing/{ruleId}', [ServicePricingController::class, 'destroyPricing']);
+            
+            // Order Management
+            Route::post('/admin/orders/bulk-delete', [OrderController::class, 'bulkDelete']);
+            Route::delete('/admin/orders/{id}', [OrderController::class, 'destroy']);
+            Route::get('/admin/orders/{id}', [OrderController::class, 'show']); 
+            Route::post('/admin/orders/{id}/status', [OrderController::class, 'updateStatus']);
+
+            // CMS Settings
+            Route::post('/admin/settings', [SettingController::class, 'update']);
+            
+            // Expenses
+            Route::get('/admin/expenses', [ExpenseController::class, 'index']);
+            Route::post('/admin/expenses', [ExpenseController::class, 'store']);
+            Route::delete('/admin/expenses/{id}', [ExpenseController::class, 'destroy']);
+
+            // Stock, Usage & Inventory
+            Route::get('/admin/stock', [InventoryController::class, 'getStock']);
+            Route::post('/admin/stock', [InventoryController::class, 'storeStockItem']);
+            Route::get('/admin/stock-usage', [InventoryController::class, 'getUsage']);
+            Route::post('/admin/stock-usage', [InventoryController::class, 'recordUsage']);
+            Route::get('/admin/purchases', [InventoryController::class, 'getPurchases']);
+            Route::post('/admin/purchases', [InventoryController::class, 'storePurchase']);
+
+            // Newsletter Admin
+            Route::get('/admin/newsletter', [NewsletterController::class, 'index']);
+            Route::delete('/admin/newsletter/{id}', [NewsletterController::class, 'destroy']);
+            Route::post('/admin/newsletter/bulk-email', [NewsletterController::class, 'bulkEmail']);
+
+            // Reports & Analytics
+            Route::get('/admin/reports/export', [ReportController::class, 'export']);
         });
 
-        return response()->json([
-            'status' => 'success',
-            'message' => 'All caches cleared, storage linked, and service_types table successfully migrated!'
-        ]);
+        // 🟢 DAILY OPERATIONS (All Admins, Frontdesk & Staff)
+        Route::get('/admin/dashboard', [DashboardController::class, 'index']);
+        Route::get('/admin/services', [ServicePricingController::class, 'index']);
         
-    } catch (\Exception $e) {
-        return response()->json([
-            'status' => 'error',
-            'message' => 'Failed to execute commands: ' . $e->getMessage()
-        ], 500);
-    }
-    
-  
-});
-Route::get('/clear-cache', function() {
-    \Illuminate\Support\Facades\Artisan::call('optimize:clear');
-    return response()->json(['message' => 'Laravel cache cleared successfully!']);
+        Route::get('/admin/notifications', [NotificationController::class, 'index']);
+        Route::post('/admin/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
+        Route::post('/admin/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
+
+        Route::get('/admin/contact-messages', [ContactMessageController::class, 'index']);
+        Route::put('/admin/contact-messages/{id}/read', [ContactMessageController::class, 'markAsRead']);
+        Route::delete('/admin/contact-messages/{id}', [ContactMessageController::class, 'destroy']);
+
+        Route::get('/admin/reviews', [ReviewController::class, 'adminIndex']);
+        Route::delete('/admin/reviews/{id}', [ReviewController::class, 'destroy']);
+
+        Route::prefix('staff')->group(function () {
+            Route::post('/logout', [AuthController::class, 'logout']);
+            Route::get('/me', [AuthController::class, 'me']);
+            
+            Route::get('/pos/orders', [OrderController::class, 'index']);
+            Route::post('/pos/orders', [OrderController::class, 'storePOSOrder']);
+            Route::get('/pos/orders/scan/{barcode}', [OrderController::class, 'scanBarcode']);
+            
+            Route::post('/pos/orders/{id}/status', [OrderController::class, 'updateStatus']);
+            Route::post('/pos/orders/{id}/pay', [OrderController::class, 'markAsPaid']);
+            
+            Route::post('/mpesa/pay', [MpesaController::class, 'initiatePayment']);
+            Route::get('/customers/lookup', [CustomerController::class, 'lookup']); 
+        });
+
+        Route::get('/admin/customers', [CustomerController::class, 'index']);
+        Route::get('/admin/customers/export', [CustomerController::class, 'exportContacts']);
+        Route::get('/admin/customers/{id}', [CustomerController::class, 'show']);
+        Route::post('/admin/customers/{id}/loyalty', [CustomerController::class, 'adjustLoyalty']);
+
+        // 🔵 CUSTOMER PORTAL
+        Route::prefix('customer')->group(function () {
+            Route::post('/logout', [CustomerAuthController::class, 'logout']);
+            Route::get('/me', [CustomerAuthController::class, 'me']);
+            Route::put('/profile', [CustomerAuthController::class, 'updateProfile']);
+            
+            Route::get('/orders', [OrderController::class, 'customerOrders']);
+            Route::post('/orders', [OrderController::class, 'storeOnlineOrder']);
+            
+            Route::get('/reviews', [ReviewController::class, 'customerIndex']);
+            Route::post('/reviews', [ReviewController::class, 'store']);
+
+            Route::post('/mpesa/pay', [MpesaController::class, 'initiatePayment']);
+            Route::post('/email/resend', [CustomerAuthController::class, 'resendVerification']);
+        });
+
+    });
 });

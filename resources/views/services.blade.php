@@ -1,0 +1,112 @@
+<x-layouts.app title="Our Services | FreshMark Dry Cleaners">
+
+@php
+    // Dynamic Icon Helper Function
+    function getServiceIcon($name) {
+        $lower = strtolower($name);
+        
+        if (str_contains($lower, 'iron')) {
+            return '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 11.5V14m0-2.5v-6a1.5 1.5 0 113 0m-3 6a1.5 1.5 0 00-3 0v2a7.5 7.5 0 0015 0v-5a1.5 1.5 0 00-3 0m-6-3V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 8V11m0-5.5v-1a1.5 1.5 0 013 0v1m0 4V11"></path></svg>';
+        }
+        if (str_contains($lower, 'duvet') || str_contains($lower, 'bed')) {
+            return '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 12V8H6a2 2 0 00-2 2v2m16 0v5M4 12v5m16 0H4m16 0v2M4 17v2m4-2v-4m8 4v-4"></path></svg>';
+        }
+        if (str_contains($lower, 'carpet') || str_contains($lower, 'rug')) {
+            return '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 10h16M4 14h16M4 18h16"></path></svg>';
+        }
+        if (str_contains($lower, 'sofa') || str_contains($lower, 'upholstery')) {
+            return '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10v4a2 2 0 002 2h10a2 2 0 002-2v-4m-14 0V8a2 2 0 012-2h10a2 2 0 012 2v2m-14 0h14M7 16v2m10-2v2"></path></svg>';
+        }
+        if (str_contains($lower, 'dry clean') || str_contains($lower, 'piece')) {
+            return '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path></svg>';
+        }
+        return '<svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>'; 
+    }
+@endphp
+
+<div class="w-full bg-[#FAFBFF] min-h-screen pb-32 overflow-x-hidden">
+    
+    <section class="relative pt-28 pb-32 md:pt-36 md:pb-48 bg-[#0a0c27] overflow-hidden">
+        <div class="absolute inset-0 opacity-[0.15] bg-[url('https://images.unsplash.com/photo-1542296332-2e4473faf563?q=80&w=2000&auto=format&fit=crop')] bg-cover bg-center"></div>
+        <div class="absolute inset-0 bg-gradient-to-r from-[#0a0c27]/95 to-[#10202e]/90 backdrop-blur-sm"></div>
+        
+        <div class="relative z-10 max-w-7xl mx-auto px-5 sm:px-6 lg:px-8 text-center">
+            <span class="inline-block bg-orange-500 text-white text-[10px] font-black uppercase tracking-widest px-5 py-2 rounded-full mb-6 shadow-sm">
+                Our Services
+            </span>
+            
+            <h1 class="text-4xl md:text-6xl lg:text-7xl font-black text-white tracking-tight mb-6">
+                Wide Variety of <br class="hidden sm:block" />
+                <span class="text-transparent bg-clip-text bg-gradient-to-r from-white to-slate-400">Garment Services</span>
+            </h1>
+            
+            <p class="text-slate-400 max-w-2xl mx-auto text-base md:text-lg leading-relaxed">
+                Experience the pinnacle of fabric care. We deliver the knowledge and capability to optimize every garment, ensuring they return fresh, clean, and perfectly preserved.
+            </p>
+        </div>
+    </section>
+
+    <section class="relative z-20 max-w-7xl mx-auto px-5 sm:px-6 lg:px-8 -mt-16 md:-mt-24">
+        @if($services->isEmpty())
+            <div class="bg-white rounded-[2rem] shadow-[0_20px_50px_rgba(26,28,75,0.06)] p-16 text-center border border-slate-100 max-w-3xl mx-auto">
+                <svg class="w-16 h-16 text-slate-200 mx-auto mb-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+                <h3 class="text-2xl font-black text-[#1a1c4b] mb-2">Catalog Update in Progress</h3>
+                <p class="text-slate-500 font-medium">Our services are currently being refreshed. Please check back shortly!</p>
+            </div>
+        @else
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-24 pt-8">
+                @foreach($services as $index => $category)
+                    <div class="group flex flex-col relative h-full">
+                        
+                        <a href="/service?id={{ $category->id }}" class="w-full h-72 overflow-hidden rounded-[1.5rem] bg-slate-100 shadow-md block">
+                            <img 
+                                src="{{ $category->image_url ?: 'https://images.unsplash.com/photo-1517677208171-0bc6725a3e60?q=80&w=600&auto=format&fit=crop' }}" 
+                                alt="{{ $category->name }}"
+                                class="w-full h-full object-cover transform group-hover:scale-105 transition-transform duration-700 ease-out"
+                            />
+                        </a>
+
+                        <div class="relative bg-white mx-4 sm:mx-6 -mt-20 p-8 rounded-[1.25rem] shadow-[0_15px_40px_rgb(0,0,0,0.06)] hover:shadow-[0_20px_50px_rgb(0,0,0,0.12)] border border-slate-50 flex flex-col flex-1 z-10 transition-shadow duration-300">
+                            
+                            <div class="absolute -top-7 right-6 w-14 h-14 bg-orange-500 rounded-full flex items-center justify-center text-white border-4 border-white shadow-md transition-transform group-hover:-translate-y-1">
+                                {!! getServiceIcon($category->name) !!}
+                            </div>
+                            
+                            <div class="flex items-center gap-3 mb-3">
+                                <span class="text-orange-500 text-[10px] font-black uppercase tracking-widest block">
+                                    Category {{ $index + 1 < 10 ? '0' . ($index + 1) : ($index + 1) }}
+                                </span>
+                                @if(!empty($category->turnaround_time) || !empty($category->turnaround_hours))
+                                    <span class="bg-slate-50 text-slate-400 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border border-slate-100">
+                                        {{ !empty($category->turnaround_time) ? $category->turnaround_time : $category->turnaround_hours . 'hr Turnaround' }}
+                                    </span>
+                                @endif
+                            </div>
+                            
+                            <a href="/service?id={{ $category->id }}">
+                                <h3 class="text-2xl font-black text-[#1a1c4b] mb-4 leading-tight hover:text-orange-500 transition-colors">
+                                    {{ $category->name }}
+                                </h3>
+                            </a>
+                            
+                            <p class="text-slate-500 text-sm leading-relaxed mb-8 flex-1 line-clamp-3">
+                                {{ $category->description ?: 'Premium care tailored for your garments, ensuring they return fresh, clean, and perfectly preserved.' }}
+                            </p>
+                            
+                            <a 
+                                href="/service?id={{ $category->id }}" 
+                                class="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-orange-500 bg-orange-50 hover:bg-orange-100 px-5 py-3 rounded-xl w-max transition-colors"
+                            >
+                                View Details & Pricing 
+                                <svg class="w-4 h-4 transform group-hover:translate-x-1 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
+                            </a>
+                        </div>
+
+                    </div>
+                @endforeach
+            </div>
+        @endif
+    </section>
+</div>
+
+</x-layouts.app>

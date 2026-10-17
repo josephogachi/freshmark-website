@@ -1,11 +1,14 @@
 <x-layouts.app title="FreshMark Dry Cleaners | Smart Laundry">
-
 @php
-    // 1. Server-Side Data Fetching (Replaces api.get calls & loading states)
-    $settings = \App\Models\Setting::first() ?? (object)[];$services = \App\Models\Service::take(4)->get() ?? collect([]);
+    // 1. Server-Side Data Fetching
+    $settings = \App\Models\Setting::first() ?? (object)[];
+    
+    // Use the DB facade to pull from service_types instead of the missing model
+    $services = \Illuminate\Support\Facades\DB::table('service_types')->take(4)->get();
     
     // Fallback if DB doesn't have services yet
-    if ($services->isEmpty()) {$services = collect([
+    if ($services->isEmpty()) {
+        $services = collect([
             (object)['id' => 1, 'name' => 'Dry Cleaning', 'description' => 'Premium care tailored for your garments.', 'image_url' => ''],
             (object)['id' => 2, 'name' => 'Wash & Fold', 'description' => 'Standard everyday laundry.', 'image_url' => ''],
         ]);
