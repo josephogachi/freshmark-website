@@ -1,0 +1,1 @@
+PHP's phar extension is missing. Composer requires it to run. Enable the extension or recompile php without --disable-phar then try again.
