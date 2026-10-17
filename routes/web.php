@@ -47,6 +47,10 @@ Route::get('/services', function () {
     return view('services', compact('services'));
 });
 
+Route::get('/contact', function () {
+    return view('contact');
+});
+
 Route::get('/service', function (Request $request) {
     $id = $request->query('id');
     $service = DB::table('service_types')->where('id', $id)->first();
@@ -93,6 +97,11 @@ Route::prefix('api')->group(function () {
         }
         return 'Reviews table already exists.';
     });
+
+
+    Route::get('/orders/new', function () {
+    return view('dashboard.new-order');
+});
 
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
