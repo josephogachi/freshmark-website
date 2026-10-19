@@ -198,6 +198,15 @@ Route::middleware('guest')->group(function () {
         return view('auth.staff-forgot-password');
     })->name('staff.password.request');
 });
+
+Route::middleware('auth')->group(function () {
+    Route::get('/verify-email', function (\Illuminate\Http\Request $request) {
+        return view('auth.verify-email', [
+            'error' => $request->query('error')
+        ]);
+    })->name('verification.notice');
+});
+
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
     Route::get('/settings', [SettingController::class, 'index']);
