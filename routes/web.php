@@ -106,9 +106,39 @@ Route::prefix('api')->group(function () {
 Route::get('/dashboard', function () {
     return view('dashboard.index');
 });
+
 Route::get('/pricing', function () {
     return view('pricing');
 });
+
+Route::get('/branches', function () {
+    return view('admin.branches');
+});
+
+Route::get('/customers', function () {
+    return view('admin.customers');
+});
+
+Route::get('/messages', function () {
+    return view('admin.messages');
+});
+
+Route::get('/newsletter', function () {
+    return view('admin.newsletter');
+});
+
+Route::get('/operations', function () {
+    return view('admin.operations');
+});
+
+Route::get('/orders', function () {
+    return view('admin.orders');
+});
+
+Route::get('/orders/tracking', function () {
+    return view('admin.orders.tracking');
+});
+
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
     Route::get('/settings', [SettingController::class, 'index']);
