@@ -139,6 +139,26 @@ Route::get('/orders/tracking', function () {
     return view('admin.orders.tracking');
 });
 
+Route::get('/reports', function () {
+    return view('admin.reports.index');
+})->name('admin.reports');
+
+Route::get('/reports', function () {
+    return view('admin.reports');
+})->name('admin.reports');
+
+Route::get('/services', function () {
+    return view('admin.services');
+})->name('admin.services');
+
+Route::get('/settings', function () {
+    return view('admin.settings');
+})->name('admin.settings');
+
+Route::get('/staff', function () {
+    return view('admin.staff');
+})->name('admin.staff');
+
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
     Route::get('/settings', [SettingController::class, 'index']);
