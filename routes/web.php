@@ -103,6 +103,12 @@ Route::prefix('api')->group(function () {
     return view('dashboard.new-order');
 });
 
+Route::get('/dashboard', function () {
+    return view('dashboard.index');
+});
+Route::get('/pricing', function () {
+    return view('pricing');
+});
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
     Route::get('/settings', [SettingController::class, 'index']);
