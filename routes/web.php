@@ -159,6 +159,10 @@ Route::get('/staff', function () {
     return view('admin.staff');
 })->name('admin.staff');
 
+Route::get('/', function () {
+    return view('admin.index');
+})->name('admin.dashboard');
+
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
     Route::get('/settings', [SettingController::class, 'index']);
