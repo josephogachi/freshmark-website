@@ -163,6 +163,41 @@ Route::get('/', function () {
     return view('admin.index');
 })->name('admin.dashboard');
 
+
+Route::middleware('guest')->group(function () {
+    Route::get('/login', function () {
+        return view('auth.login'); // Or whichever folder you prefer to store public views
+    })->name('login');
+});
+y
+
+Route::middleware('guest')->group(function () {
+    Route::get('/register', function () {
+        return view('auth.register');
+    })->name('register');
+});
+
+Route::middleware('guest')->group(function () {
+    Route::get('/reset-password', function (\Illuminate\Http\Request $request) {
+        return view('auth.reset-password', [
+            'token' => $request->query('token'),
+            'email' => $request->query('email')
+        ]);
+    })->name('password.reset');
+});
+
+
+Route::middleware('guest')->group(function () {
+    Route::get('/staff/login', function () {
+        return view('auth.staff-login'); 
+    })->name('staff.login');
+});
+
+Route::middleware('guest')->group(function () {
+    Route::get('/staff/forgot-password', function () {
+        return view('auth.staff-forgot-password');
+    })->name('staff.password.request');
+});
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);
     Route::get('/settings', [SettingController::class, 'index']);
