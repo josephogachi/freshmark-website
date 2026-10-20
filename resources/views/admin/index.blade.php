@@ -1,47 +1,29 @@
-<x-layouts.admin title="Overview | Admin">
-
 @php
-    use Illuminate\Support\Facades\DB;
-    use Illuminate\Support\Js;
-
-    /*
-     |--------------------------------------------------------------------------
-     | Dashboard data (server-side, zero loading time)
-     |--------------------------------------------------------------------------
-     | Assumes tables: orders (id, order_number, customer_id, branch_id, total_amount,
-     | status, created_at), customers, branches, expenses (amount, created_at),
-     | order_items (order_id, pricing_rule_id, quantity), pricing_rules (id, item_name).
-     | Revenue = sum of order totals (cancelled excluded). Adjust the definitions
-     | below to match what your /admin/dashboard API calculates.
-     */
     $authUser = auth()->user();
     $userName = $authUser->name ?? 'there';
     $isSuper  = ($authUser->role ?? '') === 'super_admin';
     $branchId = $authUser->branch_id ?? null;
 
     $safe = function (callable $cb, $default) {
-        try { return $cb(); } catch (\Throwable $e) { \Log::error('Dashboard query failed: ' . $e->getMessage()); return $default; }
+        try { return $cb(); } catch (\Throwable$e) { \Log::error('Dashboard query failed: ' . $e->getMessage()); return$default; }
     };
 
     // Store managers only see their own branch; super admins see everything
-    $ordersQ = function () use ($isSuper, $branchId) {
-        $q = DB::table('orders');
-        if (!$isSuper && $branchId) $q->where('orders.branch_id', $branchId);
+    $ordersQ = function () use ($isSuper, $branchId) {$q = \Illuminate\Support\Facades\DB::table('orders');
+        if (!$isSuper &&$branchId) $q->where('orders.branch_id',$branchId);
         return $q;
     };
 
-    $startToday = now()->startOfDay();
-    $startMonth = now()->startOfMonth();
-    $doneStatuses = ['delivered', 'completed', 'cancelled'];
-    $readyStatuses = ['ready', 'ready_for_pickup', 'ready_for_delivery'];
+    $startToday = now()->startOfDay();$startMonth = now()->startOfMonth();
+    $doneStatuses = ['delivered', 'completed', 'cancelled'];$readyStatuses = ['ready', 'ready_for_pickup', 'ready_for_delivery'];
 
-    $revenue = fn ($from = null) => (float) $ordersQ()
+    $revenue = fn ($from = null) => (float)$ordersQ()
         ->where('orders.status', '!=', 'cancelled')
-        ->when($from, fn ($q) => $q->where('orders.created_at', '>=', $from))
+        ->when($from, fn ($q) => $q->where('orders.created_at', '>=',$from))
         ->sum('orders.total_amount');
 
-    $expenses = fn ($from = null) => (float) $safe(fn () => DB::table('expenses')
-        ->when($from, fn ($q) => $q->where('created_at', '>=', $from))
+    $expenses = fn ($from = null) => (float)$safe(fn () => \Illuminate\Support\Facades\DB::table('expenses')
+        ->when($from, fn ($q) => $q->where('created_at', '>=',$from))
         ->sum('amount'), 0);
 
     $loadFailed = false;
@@ -50,29 +32,22 @@
         'today_revenue' => 0, 'month_revenue' => 0, 'total_revenue' => 0,
         'total_expenses' => 0, 'month_expenses' => 0, 'net_profit' => 0, 'month_profit' => 0,
         'total_customers' => 0, 'new_customers_this_month' => 0,
-    ];
-    $topItems = [];
-    $ordersByStatus = [];
-    $recentOrders = [];
+    ];$topItems = [];
+    $ordersByStatus = [];$recentOrders = [];
 
     try {
-        $metrics['active_orders']  = $ordersQ()->whereNotIn('orders.status', $doneStatuses)->count();
-        $metrics['pending_orders'] = $ordersQ()->where('orders.status', 'pending')->count();
-        $metrics['ready_orders']   = $ordersQ()->whereIn('orders.status', $readyStatuses)->count();
+        $metrics['active_orders']  =$ordersQ()->whereNotIn('orders.status', $doneStatuses)->count();$metrics['pending_orders'] = $ordersQ()->where('orders.status', 'pending')->count();$metrics['ready_orders']   = $ordersQ()->whereIn('orders.status',$readyStatuses)->count();
 
-        $metrics['today_revenue'] = $revenue($startToday);
-        $metrics['month_revenue'] = $revenue($startMonth);
-        $metrics['total_revenue'] = $revenue();
+        $metrics['today_revenue'] =$revenue($startToday);$metrics['month_revenue'] = $revenue($startMonth);
+        $metrics['total_revenue'] =$revenue();
 
-        $metrics['total_expenses'] = $expenses();
-        $metrics['month_expenses'] = $expenses($startMonth);
-        $metrics['net_profit']     = $metrics['total_revenue'] - $metrics['total_expenses'];
-        $metrics['month_profit']   = $metrics['month_revenue'] - $metrics['month_expenses'];
+        $metrics['total_expenses'] = $expenses();$metrics['month_expenses'] = $expenses($startMonth);
+        $metrics['net_profit']     =$metrics['total_revenue'] - $metrics['total_expenses'];$metrics['month_profit']   = $metrics['month_revenue'] -$metrics['month_expenses'];
 
-        $ordersByStatus = $ordersQ()->select('orders.status', DB::raw('COUNT(*) as c'))
-            ->groupBy('orders.status')->pluck('c', 'status')->map(fn ($c) => (int) $c)->all();
+        $ordersByStatus =$ordersQ()->select('orders.status', \Illuminate\Support\Facades\DB::raw('COUNT(*) as c'))
+            ->groupBy('orders.status')->pluck('c', 'status')->map(fn ($c) => (int)$c)->all();
 
-        $recentOrders = $ordersQ()
+        $recentOrders =$ordersQ()
             ->leftJoin('customers as c', 'c.id', '=', 'orders.customer_id')
             ->leftJoin('branches as b', 'b.id', '=', 'orders.branch_id')
             ->select('orders.id', 'orders.order_number', 'orders.total_amount', 'orders.status', 'orders.created_at',
@@ -88,20 +63,18 @@
                 'branch'       => $o->branch_name ? ['name' => $o->branch_name] : null,
             ])->values()->all();
     } catch (\Throwable $e) {
-        \Log::error('Dashboard load failed: ' . $e->getMessage());
-        $loadFailed = true;
+        \Log::error('Dashboard load failed: ' . $e->getMessage());$loadFailed = true;
     }
 
-    $metrics['total_customers'] = (int) $safe(fn () => DB::table('customers')->count(), 0);
-    $metrics['new_customers_this_month'] = (int) $safe(fn () => DB::table('customers')->where('created_at', '>=', $startMonth)->count(), 0);
+    $metrics['total_customers'] = (int) $safe(fn () => \Illuminate\Support\Facades\DB::table('customers')->count(), 0);$metrics['new_customers_this_month'] = (int) $safe(fn () => \Illuminate\Support\Facades\DB::table('customers')->where('created_at', '>=',$startMonth)->count(), 0);
 
-    $topItems = $safe(fn () => DB::table('order_items as oi')
+    $topItems =$safe(fn () => \Illuminate\Support\Facades\DB::table('order_items as oi')
         ->join('pricing_rules as pr', 'pr.id', '=', 'oi.pricing_rule_id')
         ->join('orders', 'orders.id', '=', 'oi.order_id')
-        ->when(!$isSuper && $branchId, fn ($q) => $q->where('orders.branch_id', $branchId))
-        ->select('pr.item_name', DB::raw('SUM(oi.quantity) as total_quantity'))
+        ->when(!$isSuper && $branchId, fn ($q) => $q->where('orders.branch_id',$branchId))
+        ->select('pr.item_name', \Illuminate\Support\Facades\DB::raw('SUM(oi.quantity) as total_quantity'))
         ->groupBy('pr.item_name')->orderByDesc('total_quantity')->limit(5)->get()
-        ->map(fn ($r) => ['item_name' => $r->item_name, 'total_quantity' => (float) $r->total_quantity])->values()->all(), []);
+        ->map(fn ($r) => ['item_name' => $r->item_name, 'total_quantity' => (float)$r->total_quantity])->values()->all(), []);
 
     $dashboard = [
         'metrics'          => $metrics,
@@ -110,11 +83,6 @@
         'recent_orders'    => $recentOrders,
     ];
 
-    /*
-     |--------------------------------------------------------------------------
-     | Icons (uniform line-icon set)
-     |--------------------------------------------------------------------------
-     */
     $iconPaths = [
         'cash'         => '<rect x="2.5" y="6" width="19" height="12" rx="1.5"/><circle cx="12" cy="12" r="3"/><path d="M6 9v.01M18 15v.01"/>',
         'trend-up'     => '<path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/>',
@@ -133,9 +101,10 @@
     ];
 @endphp
 
+<x-layouts.admin title="Overview | Admin">
 <div class="w-full flex flex-col gap-6 font-sans pb-12 bg-[#F4F5F7] dark:bg-slate-900 min-h-screen">
 
-    {{-- Toast host (unified notification toast) --}}
+    {{-- Toast host --}}
     <div id="toastHost"></div>
 
     {{-- Load failure --}}
@@ -195,7 +164,6 @@
                 <h3 class="text-sm font-semibold text-slate-800 dark:text-white">Recent Orders</h3>
 
                 <div class="flex items-center gap-2">
-                    {{-- Visual-only range pills (not wired up in the original either) --}}
                     <div class="hidden md:flex border border-slate-200 dark:border-slate-700 rounded-sm overflow-hidden text-xs font-medium">
                         <span class="px-3 py-1.5 text-slate-500 dark:text-slate-400 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors border-r border-slate-200 dark:border-slate-700">Monthly</span>
                         <span class="px-3 py-1.5 text-slate-500 dark:text-slate-400 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-700/50 transition-colors border-r border-slate-200 dark:border-slate-700">Weekly</span>
@@ -291,13 +259,11 @@
 
 <script>
 (function () {
-    // ---- Config -----------------------------------------------------------
-    // Original client used '/admin/dashboard' and '/admin/orders/...' on the API base. Adjust if needed.
     const API_BASE = @json(url('/api/admin'));
-    const ICON_PATHS = {!! Js::from($iconPaths) !!};
+    const ICON_PATHS = {!! \Illuminate\Support\Js::from($iconPaths) !!};
     const USER_NAME = @json($userName);
 
-    let data = {!! Js::from($dashboard) !!};
+    let data = {!! \Illuminate\Support\Js::from($dashboard) !!};
     const loadFailed = @json($loadFailed);
     let selected = new Set();
     let isProcessing = false;
@@ -314,7 +280,6 @@
     }
     const num = (v) => Number(v || 0).toLocaleString();
 
-    // ---- Toast -----------------------------------------------------------
     function showToast(type, message) {
         const ok = type === 'success';
         const host = $('toastHost');
@@ -329,7 +294,6 @@
         toastTimer = setTimeout(() => { host.innerHTML = ''; }, 4000);
     }
 
-    // ---- API -------------------------------------------------------------
     async function apiFetch(path, { method = 'GET', body = null } = {}) {
         const headers = {
             'Accept': 'application/json',
@@ -340,7 +304,7 @@
         if (body) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
         const res = await fetch(API_BASE + path, { method, headers, body: payload, credentials: 'same-origin' });
         let json = null;
-        try { json = await res.json(); } catch (e) { /* non-JSON */ }
+        try { json = await res.json(); } catch (e) { }
         if (!res.ok) { const err = new Error('HTTP ' + res.status); err.status = res.status; err.data = json; throw err; }
         return json;
     }
@@ -361,7 +325,6 @@
         document.querySelectorAll('[data-proc]').forEach(b => { b.disabled = on; });
     }
 
-    // ---- Helpers ---------------------------------------------------------
     function statusClass(status) {
         switch ((status || '').toLowerCase()) {
             case 'pending':
@@ -389,7 +352,6 @@
 
     const statusLabel = (s) => String(s || '').replace(/_/g, ' ');
 
-    // ---- Greeting + insights ---------------------------------------------
     function renderGreeting() {
         const hour = new Date().getHours();
         let label, icon;
@@ -425,7 +387,6 @@
             </div>`).join('');
     }
 
-    // ---- Metrics ---------------------------------------------------------
     function renderMetrics() {
         const m = data.metrics;
         const ready = m.ready_orders || data.orders_by_status?.ready_for_pickup || 0;
@@ -453,7 +414,6 @@
         $('newCustomers').textContent = m.new_customers_this_month || 0;
     }
 
-    // ---- Top items -------------------------------------------------------
     function renderTopItems() {
         const items = data.top_items || [];
         if (!items.length) {
@@ -476,7 +436,6 @@
         }).join('');
     }
 
-    // ---- Recent orders ---------------------------------------------------
     function renderOrders() {
         const orders = data.recent_orders || [];
         $('ordersTable').classList.toggle('hidden', orders.length === 0);
@@ -535,7 +494,6 @@
         renderOrders();
     }
 
-    // ---- Actions ---------------------------------------------------------
     async function deleteOrder(id) {
         if (!confirm('Are you sure you want to delete this order? This action cannot be undone.')) return;
         setProcessing(true);
@@ -611,7 +569,6 @@
         m.classList.remove('flex');
     }
 
-    // ---- Event wiring ----------------------------------------------------
     document.addEventListener('click', (e) => {
         const el = e.target.closest('[data-action]');
         if (!el) return;
@@ -636,7 +593,6 @@
         }
     });
 
-    // ---- Boot (data already inlined – no loading state) ------------------
     if (loadFailed) {
         $('dashboardRoot').classList.add('hidden');
         $('failedBox').classList.remove('hidden');

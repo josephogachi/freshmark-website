@@ -1,8 +1,6 @@
 <x-layouts.app title="Team Management | Admin">
 
 @php
-    use Illuminate\Support\Facades\DB;
-    use Illuminate\Support\Js;
 
     /*
      |--------------------------------------------------------------------------
@@ -19,7 +17,7 @@
     $staff = [];
     $branches = [];
     try {
-        $query = DB::table('users as u')
+        $query = \Illuminate\Support\Facades\DB::table('users as u')
             ->leftJoin('branches as b', 'b.id', '=', 'u.branch_id')
             ->whereIn('u.role', ['super_admin', 'admin', 'frontdesk', 'staff'])
             ->select(
@@ -45,7 +43,7 @@
         ])->values()->all();
 
         if ($isSuper) {
-            $branches = DB::table('branches')->select('id', 'name', 'code')->orderBy('name')->get()
+            $branches = \Illuminate\Support\Facades\DB::table('branches')->select('id', 'name', 'code')->orderBy('name')->get()
                 ->map(fn ($b) => ['id' => (int) $b->id, 'name' => $b->name, 'code' => $b->code])->values()->all();
         }
     } catch (\Throwable $e) {
@@ -185,10 +183,10 @@
     const API_BASE = @json(url('/api/admin/staff'));
     const CURRENT_ROLE = @json($currentUserRole);
     const IS_SUPER = CURRENT_ROLE === 'super_admin';
-    const ICON_PATHS = {!! Js::from($iconPaths) !!};
+    const ICON_PATHS = {!! \Illuminate\Support\Js::from($iconPaths) !!};
 
     // ---- State (seeded server-side) --------------------------------------
-    let staff = {!! Js::from($staff) !!};
+    let staff = {!! \Illuminate\Support\Js::from($staff) !!};
     let editingId = null;
     let submitting = false;
     let toastTimer = null;

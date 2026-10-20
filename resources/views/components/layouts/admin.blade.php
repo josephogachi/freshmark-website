@@ -4,13 +4,13 @@
     use Illuminate\Support\Js;
 
     /*
-     |--------------------------------------------------------------------------
-     | Current user (session auth replaces localStorage 'auth_token' / 'admin_user')
-     |--------------------------------------------------------------------------
-     */
+    |--------------------------------------------------------------------------
+    | Current user
+    |--------------------------------------------------------------------------
+    */
     $user = auth()->user();
-    $role = $user->role ?? 'staff';
-    $userName = $user->name ?? 'User';
+    $role =$user->role ?? 'staff';
+    $userName =$user->name ?? 'User';
     $userInitials = strtoupper(mb_substr($userName, 0, 2)) ?: 'U';
 
     $roleNames = [
@@ -19,27 +19,25 @@
         'frontdesk'   => 'Frontdesk',
         'staff'       => 'Staff Member',
     ];
-    $roleLabel = $roleNames[$role] ?? $role;
+    $roleLabel =$roleNames[$role] ?? $role;
 
     $branchName = null;
     try {
         if (!empty($user->branch_id)) {
-            $branchName = DB::table('branches')->where('id', $user->branch_id)->value('name');
+            $branchName = DB::table('branches')->where('id',$user->branch_id)->value('name');
         }
-    } catch (\Throwable $e) {
-        $branchName = null;
+    } catch (\Throwable $e) {$branchName = null;
     }
 
     /*
-     |--------------------------------------------------------------------------
-     | Initial notifications (Laravel database notifications table)
-     |--------------------------------------------------------------------------
-     */
+    |--------------------------------------------------------------------------
+    | Initial notifications
+    |--------------------------------------------------------------------------
+    */
     $notifications = [];
     $unreadCount = 0;
     try {
-        if ($user) {
-            $base = DB::table('notifications')
+        if ($user) {$base = DB::table('notifications')
                 ->where('notifiable_id', $user->id)
                 ->where('notifiable_type', get_class($user));
 
@@ -50,19 +48,18 @@
                 'created_at' => \Illuminate\Support\Carbon::parse($n->created_at)->toIso8601String(),
             ])->values()->all();
 
-            $unreadCount = (clone $base)->whereNull('read_at')->count();
+            $unreadCount = (clone$base)->whereNull('read_at')->count();
         }
-    } catch (\Throwable $e) {
-        \Log::error('Layout notifications load failed: ' . $e->getMessage());
+    } catch (\Throwable $e) { \Log::error('Layout notifications load failed: ' .$e->getMessage());
         $notifications = [];
         $unreadCount = 0;
     }
 
     /*
-     |--------------------------------------------------------------------------
-     | Icons (uniform line-icon set)
-     |--------------------------------------------------------------------------
-     */
+    |--------------------------------------------------------------------------
+    | Icons
+    |--------------------------------------------------------------------------
+    */
     $iconPaths = [
         'home'          => '<path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
         'shopping-cart' => '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6"/>',
@@ -83,15 +80,15 @@
         'x'             => '<path d="M18 6L6 18M6 6l12 12"/>',
     ];
 
-    $icon = fn (string $name, string $class = 'w-4 h-4') =>
+    $icon = fn (string $name, string$class = 'w-4 h-4') =>
         '<svg class="'.$class.'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'.$iconPaths[$name].'</svg>';
 
     /*
-     |--------------------------------------------------------------------------
-     | Navigation
-     |--------------------------------------------------------------------------
-     */
-    $path = '/' . trim(request()->path(), '/');   // '/' for root, '/admin/orders' etc.
+    |--------------------------------------------------------------------------
+    | Navigation
+    |--------------------------------------------------------------------------
+    */
+    $path = '/' . trim(request()->path(), '/');
     $isManager = in_array($role, ['admin', 'super_admin'], true);
 
     $sections = [
@@ -99,24 +96,24 @@
             'label' => 'Daily Operations',
             'show'  => true,
             'items' => [
-                ['/admin',                 'home',          'Overview',           true],
+                ['/admin',                 'home',          'Overview',          true],
                 ['/admin/orders',          'shopping-cart', 'POS Checkout',       true],
-                ['/admin/orders/tracking', 'file-text',     'Order Tracking',     false],
-                ['/admin/messages',        'mail',          'Contact Messages',   false],
+                ['/admin/orders/tracking', 'file-text',     'Order Tracking',    false],
+                ['/admin/messages',        'mail',          'Contact Messages',  false],
             ],
         ],
         [
             'label' => 'Management',
             'show'  => $isManager,
             'items' => [
-                ['/admin/reports',    'bar-chart', 'Reports & Analytics',    false],
-                ['/admin/customers',  'users',     'Customers (CRM)',        false],
-                ['/admin/reviews',    'star',      'Customer Reviews',       false],
-                ['/admin/operations', 'activity',  'Finance & Operations',   false],
-                ['/admin/services',   'layers',    'Services & Pricing',     false],
-                ['/admin/staff',      'users',     'Team & Staff',           false],
-                ['/admin/settings',   'settings',  'Website CMS',            false],
-                ['/admin/newsletter', 'mail',      'Newsletter Subscribers', false],
+                ['/admin/reports',   'bar-chart', 'Reports & Analytics',    false],
+                ['/admin/customers', 'users',     'Customers (CRM)',        false],
+                ['/admin/reviews',   'star',      'Customer Reviews',       false],
+                ['/admin/operations','activity',  'Finance & Operations',   false],
+                ['/admin/services',  'layers',    'Services & Pricing',     false],
+                ['/admin/staff',     'users',     'Team & Staff',           false],
+                ['/admin/settings',  'settings',  'Website CMS',            false],
+                ['/admin/newsletter','mail',      'Newsletter Subscribers', false],
             ],
         ],
         [
@@ -138,7 +135,6 @@
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>{{ $title }}</title>
 
-    {{-- Apply saved / system theme before first paint (prevents a light-mode flash) --}}
     <script>
         (function () {
             try {
@@ -171,13 +167,13 @@
 
         {{-- Navigation Links --}}
         <nav class="flex-1 px-3 py-5 space-y-1.5 overflow-y-auto custom-scrollbar">
-            @foreach ($sections as $idx => $section)
+            @foreach ($sections as $idx =>$section)
                 @continue(!$section['show'])
 
                 <div class="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider mb-3 px-4 {{ $idx > 0 ? 'mt-6 pt-4 border-t border-slate-100 dark:border-slate-700/60' : '' }}">{{ $section['label'] }}</div>
 
-                @foreach ($section['items'] as [$href, $iconName, $label, $exact])
-                    @php $active = $exact ? $path === $href : str_contains($path, $href); @endphp
+                @foreach ($section['items'] as [$href,$iconName, $label,$exact])
+                    @php $active =$exact ? $path ===$href : str_contains($path,$href); @endphp
                     <a href="{{ url($href) }}"
                         class="flex items-center gap-3 px-4 py-2.5 rounded-md text-xs font-semibold transition-all duration-200 group relative {{ $active
                             ? 'bg-[#1A1C4B] text-white shadow-md dark:bg-slate-700'
@@ -232,18 +228,15 @@
             </div>
 
             <div class="flex items-center gap-2 sm:gap-3">
-
                 <div id="liveClock" class="hidden md:flex items-center text-[11px] font-bold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900 px-3 py-1.5 rounded-sm border border-slate-200 dark:border-slate-700 tabular-nums shadow-inner uppercase tracking-wider min-w-[84px] justify-center"></div>
 
                 <div class="flex items-center gap-1">
-                    {{-- Theme toggle (icon swaps via the dark class, no JS state needed) --}}
                     <button type="button" id="themeToggle" title="Toggle Theme"
                         class="p-2 text-slate-400 hover:bg-[#1A1C4B]/5 dark:hover:bg-slate-700 hover:text-[#f97316] rounded-sm transition-colors">
                         {!! $icon('moon', 'w-4 h-4 dark:hidden') !!}
                         {!! $icon('sun', 'w-4 h-4 hidden dark:block') !!}
                     </button>
 
-                    {{-- Notifications --}}
                     <div class="relative" id="notifWrap">
                         <button type="button" id="notifToggle" title="Notifications"
                             class="p-2 text-slate-400 hover:bg-[#1A1C4B]/5 dark:hover:bg-slate-700 hover:text-[#f97316] rounded-sm transition-colors relative">
@@ -251,7 +244,7 @@
                             {!! $icon('bell', 'w-4 h-4') !!}
                         </button>
 
-                        <div id="notifPanel" class="hidden absolute right-0 mt-3 w-80 sm:w-96 bg-white dark:bg-slate-800 rounded-md shadow-2xl border border-slate-200 dark:border-slate-700 z-50 overflow-hidden animate-in fade-in slide-in-from-top-2 duration-200">
+                        <div id="notifPanel" class="hidden absolute right-0 mt-3 w-80 sm:w-96 bg-white dark:bg-slate-800 rounded-md shadow-2xl border border-slate-200 dark:border-slate-700 z-50 overflow-hidden">
                             <div class="p-3.5 border-b border-slate-200 dark:border-slate-700 flex justify-between items-center bg-slate-50 dark:bg-slate-900/40">
                                 <h3 class="font-bold text-[#1A1C4B] dark:text-white text-xs">Alerts &amp; Notifications</h3>
                                 <button type="button" id="markAllBtn" class="hidden text-[10px] uppercase tracking-wider font-bold text-[#f97316] hover:text-[#ea580c] transition-colors">Mark all read</button>
@@ -274,8 +267,6 @@
 
 <script>
 (function () {
-    // ---- Config -----------------------------------------------------------
-    // Original client used '/admin/notifications' on the API base. Adjust if your routes differ.
     const API_BASE = @json(url('/api/admin/notifications'));
     const ORDERS_URL = @json(url('/admin/orders'));
     const BELL_ICON = {!! Js::from($icon('bell', 'w-8 h-8 text-slate-200 dark:text-slate-700 mb-3')) !!};
@@ -291,7 +282,6 @@
         return d.innerHTML;
     }
 
-    // ---- Mobile sidebar ---------------------------------------------------
     const sidebar = $('sidebar');
     const overlay = $('mobileOverlay');
     function setSidebar(open) {
@@ -299,24 +289,20 @@
         sidebar.classList.toggle('-translate-x-full', !open);
         overlay.classList.toggle('hidden', !open);
     }
-    $('openSidebarBtn').addEventListener('click', () => setSidebar(true));
-    $('closeSidebarBtn').addEventListener('click', () => setSidebar(false));
+    $('openSidebarBtn').addEventListener('click', () => setSidebar(true));$('closeSidebarBtn').addEventListener('click', () => setSidebar(false));
     overlay.addEventListener('click', () => setSidebar(false));
 
-    // ---- Theme ------------------------------------------------------------
     $('themeToggle').addEventListener('click', () => {
         const dark = document.documentElement.classList.toggle('dark');
-        try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch (e) { /* storage blocked */ }
+        try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch (e) {}
     });
 
-    // ---- Live clock -------------------------------------------------------
     function updateClock() {
         $('liveClock').textContent = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
     }
     updateClock();
     setInterval(updateClock, 10000);
 
-    // ---- Notifications ----------------------------------------------------
     function apiFetch(path, method) {
         return fetch(API_BASE + path, {
             method: method || 'GET',
@@ -379,9 +365,7 @@
             notifications = data.notifications || [];
             unreadCount = data.unread_count || 0;
             renderNotifications();
-        } catch (err) {
-            console.error('Failed to fetch notifications');
-        }
+        } catch (err) {}
     }
 
     async function markAsRead(id, type) {
@@ -390,18 +374,14 @@
             fetchNotifications();
             closePanel();
             if (type === 'order') window.location.href = ORDERS_URL;
-        } catch (err) {
-            console.error(err);
-        }
+        } catch (err) {}
     }
 
     async function markAllAsRead() {
         try {
             await apiFetch('/read-all', 'POST');
             fetchNotifications();
-        } catch (err) {
-            console.error(err);
-        }
+        } catch (err) {}
     }
 
     const panel = $('notifPanel');
@@ -420,12 +400,10 @@
         if (row) markAsRead(row.dataset.notif, row.dataset.type);
     });
 
-    // Close when clicking outside
     document.addEventListener('mousedown', (e) => {
         if (!$('notifWrap').contains(e.target)) closePanel();
     });
 
-    // ---- Boot (initial data already inlined) + 30s polling ---------------
     renderNotifications();
     setInterval(() => { if (!document.hidden) fetchNotifications(); }, 30000);
 })();

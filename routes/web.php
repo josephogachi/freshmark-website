@@ -62,10 +62,135 @@ Route::get('/service', function (Request $request) {
 
 /*
 |--------------------------------------------------------------------------
-| 2. BACKEND API & DASHBOARD ROUTES (Prefixed with /api)
+| 2. ADMIN & DASHBOARD VIEWS (Blade Monolith)
 |--------------------------------------------------------------------------
-| We wrap these in an 'api' prefix so they don't conflict with the 
-| frontend URLs. e.g., Blade uses /services, POS uses /api/services.
+*/
+
+// Grouped Admin routes so /admin/customers, /admin/orders, etc., work correctly
+Route::prefix('admin')->group(function () {
+    Route::get('/', function () {
+        return view('admin.index');
+    })->name('admin.dashboard');
+
+    Route::get('/branches', function () {
+        return view('admin.branches');
+    });
+
+    Route::get('/customers', function () {
+        return view('admin.customers');
+    });
+
+    Route::get('/messages', function () {
+        return view('admin.messages');
+    });
+
+    Route::get('/newsletter', function () {
+        return view('admin.newsletter');
+    });
+
+    Route::get('/operations', function () {
+        return view('admin.operations');
+    });
+
+    Route::get('/orders', function () {
+        return view('admin.orders');
+    });
+
+    Route::get('/orders/tracking', function () {
+        return view('admin.orders.tracking');
+    });
+
+    Route::get('/reports', function () {
+        return view('admin.reports');
+    })->name('admin.reports');
+
+    Route::get('/services', function () {
+        return view('admin.services');
+    })->name('admin.services');
+
+    Route::get('/settings', function () {
+        return view('admin.settings');
+    })->name('admin.settings');
+
+    Route::get('/staff', function () {
+        return view('admin.staff');
+    })->name('admin.staff');
+});
+
+// Other Dashboard Routes
+Route::get('/dashboard', function () {
+    return view('dashboard.index');
+});
+
+Route::get('/orders/new', function () {
+    return view('dashboard.new-order');
+});
+
+Route::get('/pricing', function () {
+    return view('pricing');
+});
+
+
+/*
+|--------------------------------------------------------------------------
+| 3. AUTHENTICATION & GUEST VIEWS
+|--------------------------------------------------------------------------
+*/
+
+Route::middleware('guest')->group(function () {
+    Route::get('/login', function () {
+        return view('auth.login');
+    })->name('login');
+
+    Route::get('/register', function () {
+        return view('auth.register');
+    })->name('register');
+
+    Route::get('/reset-password', function (Request $request) {
+        return view('auth.reset-password', [
+            'token' => $request->query('token'),
+            'email' => $request->query('email')
+        ]);
+    })->name('password.reset');
+
+    Route::get('/staff/login', function () {
+        return view('auth.staff-login'); 
+    })->name('staff.login');
+
+    Route::get('/staff/forgot-password', function () {
+        return view('auth.staff-forgot-password');
+    })->name('staff.password.request');
+});
+
+Route::middleware('auth')->group(function () {
+    Route::get('/verify-email', function (Request $request) {
+        return view('auth.verify-email', [
+            'error' => $request->query('error')
+        ]);
+    })->name('verification.notice');
+});
+
+// 1. Web Session Logout Route
+    Route::post('/logout', function (\Illuminate\Http\Request $request) {
+        auth()->logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+        
+        return redirect('/staff/login'); // Or redirect('/login') depending on your default
+    })->name('logout');
+
+    // 2. Existing Verify Email Route
+    Route::get('/verify-email', function (\Illuminate\Http\Request $request) {
+        return view('auth.verify-email', [
+            'error' => $request->query('error')
+        ]);
+    })->name('verification.notice');
+    
+
+/*
+|--------------------------------------------------------------------------
+| 4. BACKEND API ROUTES (Prefixed with /api)
+|--------------------------------------------------------------------------
 */
 
 Route::prefix('api')->group(function () {
@@ -97,115 +222,6 @@ Route::prefix('api')->group(function () {
         }
         return 'Reviews table already exists.';
     });
-
-
-    Route::get('/orders/new', function () {
-    return view('dashboard.new-order');
-});
-
-Route::get('/dashboard', function () {
-    return view('dashboard.index');
-});
-
-Route::get('/pricing', function () {
-    return view('pricing');
-});
-
-Route::get('/branches', function () {
-    return view('admin.branches');
-});
-
-Route::get('/customers', function () {
-    return view('admin.customers');
-});
-
-Route::get('/messages', function () {
-    return view('admin.messages');
-});
-
-Route::get('/newsletter', function () {
-    return view('admin.newsletter');
-});
-
-Route::get('/operations', function () {
-    return view('admin.operations');
-});
-
-Route::get('/orders', function () {
-    return view('admin.orders');
-});
-
-Route::get('/orders/tracking', function () {
-    return view('admin.orders.tracking');
-});
-
-Route::get('/reports', function () {
-    return view('admin.reports.index');
-})->name('admin.reports');
-
-Route::get('/reports', function () {
-    return view('admin.reports');
-})->name('admin.reports');
-
-Route::get('/services', function () {
-    return view('admin.services');
-})->name('admin.services');
-
-Route::get('/settings', function () {
-    return view('admin.settings');
-})->name('admin.settings');
-
-Route::get('/staff', function () {
-    return view('admin.staff');
-})->name('admin.staff');
-
-Route::get('/', function () {
-    return view('admin.index');
-})->name('admin.dashboard');
-
-
-Route::middleware('guest')->group(function () {
-    Route::get('/login', function () {
-        return view('auth.login'); // Or whichever folder you prefer to store public views
-    })->name('login');
-});
-y
-
-Route::middleware('guest')->group(function () {
-    Route::get('/register', function () {
-        return view('auth.register');
-    })->name('register');
-});
-
-Route::middleware('guest')->group(function () {
-    Route::get('/reset-password', function (\Illuminate\Http\Request $request) {
-        return view('auth.reset-password', [
-            'token' => $request->query('token'),
-            'email' => $request->query('email')
-        ]);
-    })->name('password.reset');
-});
-
-
-Route::middleware('guest')->group(function () {
-    Route::get('/staff/login', function () {
-        return view('auth.staff-login'); 
-    })->name('staff.login');
-});
-
-Route::middleware('guest')->group(function () {
-    Route::get('/staff/forgot-password', function () {
-        return view('auth.staff-forgot-password');
-    })->name('staff.password.request');
-});
-
-Route::middleware('auth')->group(function () {
-    Route::get('/verify-email', function (\Illuminate\Http\Request $request) {
-        return view('auth.verify-email', [
-            'error' => $request->query('error')
-        ]);
-    })->name('verification.notice');
-});
 
     // --- PUBLIC DATA & CALLBACKS ---
     Route::get('/services', [ServicePricingController::class, 'index']);

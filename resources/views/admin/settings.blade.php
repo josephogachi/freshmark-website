@@ -1,8 +1,6 @@
-<x-layouts.app title="Settings CMS | Admin">
+<x-layouts.admin title="Settings CMS | Admin">
 
 @php
-    use Illuminate\Support\Facades\DB;
-    use Illuminate\Support\Js;
 
     /*
      |--------------------------------------------------------------------------
@@ -12,7 +10,7 @@
      */
     $settings = [];
     try {
-        $settings = DB::table('settings')->pluck('value', 'key')->toArray();
+        $settings = \Illuminate\Support\Facades\DB::table('settings')->pluck('value', 'key')->toArray();
     } catch (\Throwable $e) {
         \Log::error('Admin settings load failed: ' . $e->getMessage());
         $settings = [];
@@ -350,9 +348,9 @@
     // Original client used '/settings' (read) and '/admin/settings' (save) on the API base.
     const API_BASE = @json(url('/api'));
     const STORAGE_BASE = @json(url('storage'));
-    const ICON_PATHS = {!! Js::from($iconPaths) !!};
+    const ICON_PATHS = {!! \Illuminate\Support\Js::from($iconPaths) !!};
 
-    let current = {!! Js::from($settings) !!};   // last known server state (for keys without a form field)
+    let current = {!! \Illuminate\Support\Js::from($settings) !!};   // last known server state (for keys without a form field)
     let saving = false;
     let toastTimer = null;
     const objectUrls = {};                         // { key: { file, url } }
@@ -564,4 +562,4 @@
 })();
 </script>
 
-</x-layouts.app>
+</x-layouts.admin>

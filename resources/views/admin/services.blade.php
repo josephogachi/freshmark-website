@@ -1,8 +1,6 @@
 <x-layouts.app title="Services & Pricing Catalog | Admin">
 
 @php
-    use Illuminate\Support\Facades\DB;
-    use Illuminate\Support\Js;
 
     /*
      |--------------------------------------------------------------------------
@@ -20,9 +18,9 @@
 
     $services = [];
     try {
-        $rulesByService = DB::table('pricing_rules')->orderBy('id')->get()->groupBy('service_type_id');
+        $rulesByService = \Illuminate\Support\Facades\DB::table('pricing_rules')->orderBy('id')->get()->groupBy('service_type_id');
 
-        $services = DB::table('service_types')->orderBy('id')->get()->map(function ($s) use ($rulesByService, $resolveUrl) {
+        $services = \Illuminate\Support\Facades\DB::table('service_types')->orderBy('id')->get()->map(function ($s) use ($rulesByService, $resolveUrl) {
             $gallery = $s->gallery ?? [];
             if (is_string($gallery)) $gallery = json_decode($gallery, true) ?: [];
 
@@ -228,10 +226,10 @@
     // Original React client called '/admin/services' on the API base. Adjust if your routes differ.
     const API_BASE = @json(url('/api/admin/services'));
     const FALLBACK_IMG = 'https://images.unsplash.com/photo-1517677208171-0bc6725a3e60?q=80&w=600&auto=format&fit=crop';
-    const ICON_PATHS = {!! Js::from($iconPaths) !!};
+    const ICON_PATHS = {!! \Illuminate\Support\Js::from($iconPaths) !!};
 
     // ---- State (seeded server-side) --------------------------------------
-    let services = {!! Js::from($services) !!};
+    let services = {!! \Illuminate\Support\Js::from($services) !!};
     let selected = new Set();
     let activeServiceId = null;
     let editingId = null;
