@@ -1,28 +1,33 @@
-<x-layouts.app title="Customer CRM & Loyalty | Admin">
+<x-layouts.admin title="Customer CRM & Loyalty | Admin">
 
 @php
     // Fetch customers and aggregate their order data directly
-    $customers = \Illuminate\Support\Facades\DB::table('customers')
-        ->leftJoin('orders', 'customers.id', '=', 'orders.customer_id')
-        ->select(
-            'customers.id', 
-            'customers.name', 
-            'customers.email', 
-            'customers.phone', 
-            'customers.loyalty_balance', 
-            'customers.created_at',
-            \Illuminate\Support\Facades\DB::raw('COUNT(orders.id) as orders_count'),
-            \Illuminate\Support\Facades\DB::raw('SUM(orders.total_amount) as total_spent')
-        )
-        ->groupBy('customers.id', 'customers.name', 'customers.email', 'customers.phone', 'customers.loyalty_balance', 'customers.created_at')
-        ->orderBy('customers.created_at', 'desc')
-        ->get();
+    try {
+        $customers = \Illuminate\Support\Facades\DB::table('customers')
+            ->leftJoin('orders', 'customers.id', '=', 'orders.customer_id')
+            ->select(
+                'customers.id',
+                'customers.name',
+                'customers.email',
+                'customers.phone',
+                'customers.loyalty_balance',
+                'customers.created_at',
+                \Illuminate\Support\Facades\DB::raw('COUNT(orders.id) as orders_count'),
+                \Illuminate\Support\Facades\DB::raw('SUM(orders.total_amount) as total_spent')
+            )
+            ->groupBy('customers.id', 'customers.name', 'customers.email', 'customers.phone', 'customers.loyalty_balance', 'customers.created_at')
+            ->orderBy('customers.created_at', 'desc')
+            ->get();
+    } catch (\Throwable $e) {
+        \Log::error('Customers CRM load failed: ' . $e->getMessage());
+        $customers = collect([]);
+    }
 @endphp
 
 <div class="w-full flex flex-col gap-6 relative bg-[#F4F5F7] dark:bg-slate-900 min-h-screen pb-12 font-sans">
-    
+
     <!-- Unified Notification Toast -->
-    <div id="toast" class="hidden fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4">
+    <div id="toast" class="hidden fixed top-6 right-6 z-[70] flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4">
         <div id="toastIconSuccess" class="hidden text-emerald-600 dark:text-emerald-400">
             <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round" /><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </div>
@@ -59,7 +64,7 @@
             <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
                 <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 21l-4.35-4.35M19 11a8 8 0 11-16 0 8 8 0 0116 0z" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </div>
-            <input 
+            <input
                 type="text"
                 id="searchInput"
                 placeholder="Search by name, phone number (07...), or email..."
@@ -95,7 +100,7 @@
             <p class="text-slate-700 dark:text-slate-300 font-medium text-sm">No customers found.</p>
             <p class="text-xs text-slate-500 mt-1">Try adjusting your search criteria or filters.</p>
         </div>
-        
+
         <div id="tableContainer" class="overflow-x-auto custom-scrollbar">
             <table class="w-full text-left text-sm text-slate-600 dark:text-slate-300">
                 <thead class="bg-slate-50 dark:bg-slate-900/40 text-[10px] uppercase font-semibold text-slate-500 dark:text-slate-400 tracking-wider border-b border-slate-200 dark:border-slate-700">
@@ -202,6 +207,29 @@
     let customers = @json($customers);
     let selectedIds = new Set();
     let currentCustomer = null;
+    let toastTimer = null;
+
+    // --- Helpers ---
+    function csrfToken() {
+        return document.querySelector('input[name="_token"]')?.value
+            || document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+            || '';
+    }
+
+    function apiHeaders(extra) {
+        return Object.assign({
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': csrfToken()
+        }, extra || {});
+    }
+
+    // Escape user-supplied text before injecting into HTML
+    function esc(v) {
+        const d = document.createElement('div');
+        d.textContent = v === null || v === undefined ? '' : String(v);
+        return d.innerHTML;
+    }
 
     // Toast Notification Utility
     function showToast(type, message) {
@@ -210,18 +238,19 @@
         const iconSuccess = document.getElementById('toastIconSuccess');
         const iconError = document.getElementById('toastIconError');
 
-        toast.className = `fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4 ${
-            type === 'success' 
-            ? 'bg-white border-emerald-200 text-emerald-800 dark:bg-slate-800 dark:border-emerald-500/30 dark:text-emerald-400' 
+        toast.className = `fixed top-6 right-6 z-[70] flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4 ${
+            type === 'success'
+            ? 'bg-white border-emerald-200 text-emerald-800 dark:bg-slate-800 dark:border-emerald-500/30 dark:text-emerald-400'
             : 'bg-white border-red-200 text-red-800 dark:bg-slate-800 dark:border-red-500/30 dark:text-red-400'
         }`;
-        
+
         iconSuccess.classList.toggle('hidden', type !== 'success');
         iconError.classList.toggle('hidden', type !== 'error');
         msgEl.innerText = message;
         toast.classList.remove('hidden');
 
-        setTimeout(() => toast.classList.add('hidden'), 4000);
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.add('hidden'), 4000);
     }
 
     // Formatters
@@ -239,14 +268,14 @@
 
         let filtered = customers.filter(c => {
             // Text Search
-            const matchesSearch = !search || 
-                (c.name && c.name.toLowerCase().includes(search)) || 
-                (c.phone && c.phone.toLowerCase().includes(search)) || 
+            const matchesSearch = !search ||
+                (c.name && c.name.toLowerCase().includes(search)) ||
+                (c.phone && c.phone.toLowerCase().includes(search)) ||
                 (c.email && c.email.toLowerCase().includes(search));
-            
+
             // Filters
             const matchesFilter = filter === 'all' || (filter === 'has_points' && Number(c.loyalty_balance || 0) > 0);
-            
+
             return matchesSearch && matchesFilter;
         });
 
@@ -292,14 +321,14 @@
                     <input type="checkbox" onchange="toggleSelect(${c.id})" ${isSelected ? 'checked' : ''} class="rounded border-slate-300 text-slate-900 focus:ring-slate-900 w-4 h-4 cursor-pointer" />
                 </td>
                 <td class="p-4">
-                    <div class="font-semibold text-slate-900 dark:text-white">${c.name}</div>
-                    <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mt-0.5">Joined ${formatDate(c.created_at)}</div>
+                    <div class="font-semibold text-slate-900 dark:text-white">${esc(c.name)}</div>
+                    <div class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mt-0.5">Joined ${esc(formatDate(c.created_at))}</div>
                 </td>
                 <td class="p-4">
-                    <div class="font-medium text-slate-800 dark:text-slate-200 tabular-nums">${c.phone || 'No phone'}</div>
-                    <div class="text-xs text-slate-500">${c.email || 'No email provided'}</div>
+                    <div class="font-medium text-slate-800 dark:text-slate-200 tabular-nums">${esc(c.phone || 'No phone')}</div>
+                    <div class="text-xs text-slate-500">${esc(c.email || 'No email provided')}</div>
                 </td>
-                <td class="p-4 font-medium text-slate-700 dark:text-slate-300 tabular-nums">${c.orders_count || 0} orders</td>
+                <td class="p-4 font-medium text-slate-700 dark:text-slate-300 tabular-nums">${esc(c.orders_count || 0)} orders</td>
                 <td class="p-4 font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">KES ${formatNumber(c.total_spent)}</td>
                 <td class="p-4">
                     <div class="flex flex-col">
@@ -312,7 +341,7 @@
                     </div>
                 </td>
                 <td class="p-4 flex items-center justify-end gap-2">
-                    <button onclick='handleQuickLoyalty(${JSON.stringify(c)})' class="bg-amber-50 hover:bg-amber-100 border border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-400 text-amber-700 px-3 py-1.5 rounded-sm text-xs font-semibold transition-colors flex items-center gap-1.5">
+                    <button onclick="handleQuickLoyalty(${c.id})" class="bg-amber-50 hover:bg-amber-100 border border-amber-200 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-400 text-amber-700 px-3 py-1.5 rounded-sm text-xs font-semibold transition-colors flex items-center gap-1.5">
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="6" /><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11" stroke-linecap="round" stroke-linejoin="round" /></svg>
                         Points
                     </button>
@@ -346,7 +375,7 @@
             customers.forEach(c => {
                 const matchesSearch = !search || (c.name && c.name.toLowerCase().includes(search)) || (c.phone && c.phone.toLowerCase().includes(search)) || (c.email && c.email.toLowerCase().includes(search));
                 const matchesFilter = filter === 'all' || (filter === 'has_points' && Number(c.loyalty_balance || 0) > 0);
-                if(matchesSearch && matchesFilter) selectedIds.add(c.id);
+                if (matchesSearch && matchesFilter) selectedIds.add(c.id);
             });
         } else {
             selectedIds.clear();
@@ -366,15 +395,12 @@
         try {
             const res = await fetch('/api/admin/customers/bulk-delete', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_token"]')?.value || document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
-                },
+                headers: apiHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'same-origin',
                 body: JSON.stringify({ ids: Array.from(selectedIds) })
             });
 
-            if(res.ok) {
+            if (res.ok) {
                 showToast('success', `${selectedIds.size} customer(s) deleted successfully.`);
                 customers = customers.filter(c => !selectedIds.has(c.id));
                 selectedIds.clear();
@@ -382,27 +408,29 @@
             } else {
                 throw new Error();
             }
-        } catch(err) {
+        } catch (err) {
             showToast('error', 'Failed to delete selected customers.');
         } finally {
             btn.disabled = false;
+            renderTable();
         }
     };
 
     // Export CSV Client-Side
     window.handleExportContacts = function() {
         if (customers.length === 0) return showToast('error', 'No customers to export.');
-        
+
+        const csvCell = (v) => `"${String(v === null || v === undefined ? '' : v).replace(/"/g, '""')}"`;
         const headers = ['Name', 'Phone', 'Email', 'Loyalty Balance', 'Joined Date'];
         const csvRows = [headers.join(',')];
 
         customers.forEach(c => {
             const row = [
-                `"${c.name || ''}"`, 
-                `"${c.phone || ''}"`, 
-                `"${c.email || ''}"`, 
-                c.loyalty_balance || 0, 
-                `"${formatDate(c.created_at)}"`
+                csvCell(c.name),
+                csvCell(c.phone),
+                csvCell(c.email),
+                c.loyalty_balance || 0,
+                csvCell(formatDate(c.created_at))
             ];
             csvRows.push(row.join(','));
         });
@@ -415,6 +443,7 @@
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
+        window.URL.revokeObjectURL(url);
         showToast('success', 'Contacts exported successfully.');
     };
 
@@ -423,9 +452,10 @@
         try {
             // Fetch detailed customer profile (with orders)
             const res = await fetch(`/api/admin/customers/${id}`, {
-                headers: { 'Accept': 'application/json' }
+                headers: apiHeaders(),
+                credentials: 'same-origin'
             });
-            if(!res.ok) throw new Error();
+            if (!res.ok) throw new Error();
             const data = await res.json();
             currentCustomer = data;
 
@@ -438,19 +468,19 @@
 
             // Populate Orders
             const ordersContainer = document.getElementById('profOrders');
-            if(!data.orders || data.orders.length === 0) {
+            if (!data.orders || data.orders.length === 0) {
                 ordersContainer.innerHTML = `<p class="text-xs text-slate-500 font-medium bg-slate-50 dark:bg-slate-900/40 p-6 rounded-sm text-center border border-dashed border-slate-200 dark:border-slate-700">No orders recorded yet.</p>`;
             } else {
                 ordersContainer.innerHTML = data.orders.map(order => `
                     <div class="bg-slate-50 dark:bg-slate-900/40 p-3.5 rounded-sm border border-slate-200 dark:border-slate-700 flex justify-between items-center text-xs">
                         <div>
-                            <p class="font-semibold text-slate-900 dark:text-white text-sm">${order.order_number}</p>
-                            <p class="text-slate-500 font-medium mt-0.5">${new Date(order.created_at).toLocaleString()} <span class="uppercase text-indigo-600 dark:text-indigo-400 font-semibold">${order.status.replace(/_/g, ' ')}</span></p>
+                            <p class="font-semibold text-slate-900 dark:text-white text-sm">${esc(order.order_number)}</p>
+                            <p class="text-slate-500 font-medium mt-0.5">${esc(new Date(order.created_at).toLocaleString())} <span class="uppercase text-indigo-600 dark:text-indigo-400 font-semibold">${esc(String(order.status || '').replace(/_/g, ' '))}</span></p>
                         </div>
                         <div class="text-right flex flex-col items-end gap-1">
                             <p class="font-semibold text-slate-900 dark:text-white text-sm tabular-nums">KES ${formatNumber(order.total_amount)}</p>
                             <span class="px-2 py-0.5 rounded-sm text-[10px] uppercase font-semibold border ${order.payment_status === 'paid' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400' : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400'}">
-                                ${order.payment_status}
+                                ${esc(order.payment_status)}
                             </span>
                         </div>
                     </div>
@@ -458,13 +488,15 @@
             }
 
             document.getElementById('detailModal').classList.remove('hidden');
-        } catch(err) {
+        } catch (err) {
             showToast('error', 'Failed to load customer profile.');
         }
     };
 
     // Loyalty Adjustment Logic
-    window.handleQuickLoyalty = function(c) {
+    window.handleQuickLoyalty = function(id) {
+        const c = customers.find(x => x.id === id);
+        if (!c) return;
         currentCustomer = c;
         openLoyaltyModal();
     };
@@ -499,27 +531,24 @@
         try {
             const res = await fetch(`/api/admin/customers/${id}/loyalty`, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('input[name="_token"]')?.value || document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
-                },
+                headers: apiHeaders({ 'Content-Type': 'application/json' }),
+                credentials: 'same-origin',
                 body: JSON.stringify(payload)
             });
 
-            if(!res.ok) throw new Error();
+            if (!res.ok) throw new Error();
             const data = await res.json();
 
             // Update local array state
             const cIndex = customers.findIndex(c => c.id === Number(id));
-            if(cIndex > -1) {
+            if (cIndex > -1) {
                 customers[cIndex].loyalty_balance = data.new_balance;
             }
 
             showToast('success', 'Loyalty balance updated successfully.');
             document.getElementById('loyaltyModal').classList.add('hidden');
             renderTable();
-        } catch(err) {
+        } catch (err) {
             showToast('error', 'Failed to update loyalty balance.');
         } finally {
             btn.disabled = false;
@@ -531,4 +560,4 @@
     renderTable();
 </script>
 
-</x-layouts.app>
+</x-layouts.admin>

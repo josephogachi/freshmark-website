@@ -1,4 +1,4 @@
-<x-layouts.app title="Customer Reviews & Ratings | Admin">
+<x-layouts.admin title="Customer Reviews & Ratings | Admin">
 
 @php
 
@@ -129,4 +129,4 @@
 })();
 </script>
 
-</x-layouts.app>
+</x-layouts.admin>
