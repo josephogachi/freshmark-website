@@ -3,73 +3,75 @@
 namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
-use App\Models\User;
-use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\ValidationException;
+use App\Models\User;
 
 class AuthController extends Controller
 {
     public function login(Request $request)
     {
-        $request->validate([
-            'email' => 'required|email',
-            'password' => 'required',
+        // 1. Validate the form inputs
+        $credentials = $request->validate([
+            'email' => ['required', 'email'],
+            'password' => ['required'],
         ]);
 
-        $user = User::where('email', $request->email)->first();
+        $remember = $request->boolean('remember');
 
-        // Check if user exists, password is correct
-        if (! $user || ! Hash::check($request->password, $user->password)) {
-            throw ValidationException::withMessages([
-                'email' => ['The provided credentials are incorrect.'],
-            ]);
+        // 2. Attempt to log in using Laravel's session-based Auth
+        if (Auth::attempt($credentials, $remember)) {
+            $user = Auth::user();
+
+            // 3. Check if account is active (Assuming is_active exists)
+            if (isset($user->is_active) && ! $user->is_active) {
+                Auth::logout();
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+
+                throw ValidationException::withMessages([
+                    'email' => ['Your account has been deactivated.'],
+                ]);
+            }
+
+            // 4. Regenerate the session to protect against session fixation
+            $request->session()->regenerate();
+
+            // 5. Redirect straight to the Blade dashboard
+            return redirect()->intended('/admin');
         }
 
-        // Check if account is active (Assuming is_active exists on your users table)
-        if (isset($user->is_active) && ! $user->is_active) {
-            throw ValidationException::withMessages([
-                'email' => ['Your account has been deactivated.'],
-            ]);
-        }
-
-        // Revoke older tokens (optional, keeps db clean)
-        $user->tokens()->delete();
-
-        // Create new token
-        $token = $user->createToken('auth_token')->plainTextToken;
-
-        // ONLY load the branch relationship, not 'roles'
-        $user->load(['branch']);
-
-        return response()->json([
-            'message' => 'Login successful',
-            'access_token' => $token,
-            'token_type' => 'Bearer',
-            'user' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'role' => $user->role, // ✅ Use the direct role column
-                'branch_id' => $user->branch_id,
-                'branch_name' => $user->branch ? $user->branch->name : null,
-            ]
-        ]);
+        // 6. If authentication fails, redirect back to the form with an error
+        return back()->withErrors([
+            'email' => 'The provided credentials are incorrect.',
+        ])->onlyInput('email');
     }
 
     public function logout(Request $request)
     {
-        // Revoke the token that was used to authenticate the current request
-        $request->user()->currentAccessToken()->delete();
+        // Log the user out of the web session
+        Auth::logout();
 
-        return response()->json([
-            'message' => 'Logged out successfully'
-        ]);
+        // Invalidate the session and clear the CSRF token
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        // Redirect back to the staff login page
+        return redirect('/staff/login');
     }
 
     public function me(Request $request)
     {
-        // ONLY load the branch relationship, not 'roles'
+        // Retained just in case you have any remaining API/Ajax calls needing this data
         $user = $request->user()->load(['branch']);
-        return response()->json($user);
+        
+        return response()->json([
+            'id' => $user->id,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role' => $user->role,
+            'branch_id' => $user->branch_id,
+            'branch_name' => $user->branch ? $user->branch->name : null,
+        ]);
     }
 }

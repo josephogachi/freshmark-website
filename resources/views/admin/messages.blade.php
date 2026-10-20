@@ -1,20 +1,22 @@
-<x-layouts.app title="Contact Inquiries & Messages | Admin">
+<x-layouts.admin title="Contact Inquiries & Messages | Admin">
 
 @php
     try {
         $messages = \Illuminate\Support\Facades\DB::table('contact_messages')
             ->orderBy('created_at', 'desc')
             ->get();
-    } catch (\Exception $e) {$messages = collect([]);
+    } catch (\Throwable $e) {
+        \Log::error('Contact messages load failed: ' . $e->getMessage());
+        $messages = collect([]);
     }
 
-    $unreadCount =$messages->whereNull('read_at')->count();
+    $unreadCount = $messages->whereNull('read_at')->count();
 @endphp
 
 <div class="w-full flex flex-col gap-6 bg-[#F4F5F7] dark:bg-slate-900 min-h-screen pb-12 font-sans">
-    
+
     <!-- Unified Notification Toast -->
-    <div id="toast" class="hidden fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4">
+    <div id="toast" class="hidden fixed top-6 right-6 z-[70] flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4">
         <div id="toastIconSuccess" class="hidden text-emerald-600 dark:text-emerald-400">
             <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round" /><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </div>
@@ -35,7 +37,7 @@
                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" stroke-linecap="round" stroke-linejoin="round" /><path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </div>
         </div>
-        
+
         <div class="bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-between">
             <div>
                 <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Unread Messages</p>
@@ -49,7 +51,7 @@
 
     <!-- Messages Table & Viewer Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
+
         <!-- Left List -->
         <div id="inboxListCol" class="lg:col-span-5 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col">
             <div class="p-4 border-b border-slate-200 dark:border-slate-700 font-semibold text-sm text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-900/40">
@@ -62,7 +64,7 @@
 
         <!-- Right Details View -->
         <div id="messageDetailCol" class="hidden lg:col-span-7 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 p-5 sm:p-6 lg:flex flex-col justify-between items-center min-h-[400px]">
-            
+
             <!-- Empty State -->
             <div id="emptyDetailState" class="text-center text-slate-400 p-8 my-auto">
                 <svg class="w-10 h-10 mx-auto mb-3 opacity-40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8l7.89 5.26a2 2 0 002 20L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -79,8 +81,8 @@
                         <h3 id="detailSubject" class="text-lg font-semibold text-slate-900 dark:text-white"></h3>
                         <p id="detailDate" class="text-xs text-slate-500 mt-1"></p>
                     </div>
-                    <button 
-                        onclick="handleDeleteSelected()" 
+                    <button
+                        onclick="handleDeleteSelected()"
                         class="bg-white border border-red-200 text-red-600 hover:bg-red-50 dark:bg-slate-800 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10 text-xs font-semibold px-3 py-2 rounded-sm transition-colors flex items-center gap-1.5"
                     >
                         <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" stroke-linecap="round" stroke-linejoin="round" /></svg> Delete
@@ -107,6 +109,22 @@
 <script>
     let messages = @json($messages);
     let selectedId = null;
+    let toastTimer = null;
+
+    function apiHeaders() {
+        return {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
+        };
+    }
+
+    // Escape user-submitted text before injecting into HTML
+    function esc(v) {
+        const d = document.createElement('div');
+        d.textContent = v === null || v === undefined ? '' : String(v);
+        return d.innerHTML;
+    }
 
     function showToast(type, message) {
         const toast = document.getElementById('toast');
@@ -114,24 +132,25 @@
         const iconSuccess = document.getElementById('toastIconSuccess');
         const iconError = document.getElementById('toastIconError');
 
-        toast.className = `fixed top-6 right-6 z-50 flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4 ${
-            type === 'success' 
-            ? 'bg-white border-emerald-200 text-emerald-800 dark:bg-slate-800 dark:border-emerald-500/30 dark:text-emerald-400' 
+        toast.className = `fixed top-6 right-6 z-[70] flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4 ${
+            type === 'success'
+            ? 'bg-white border-emerald-200 text-emerald-800 dark:bg-slate-800 dark:border-emerald-500/30 dark:text-emerald-400'
             : 'bg-white border-red-200 text-red-800 dark:bg-slate-800 dark:border-red-500/30 dark:text-red-400'
         }`;
-        
+
         iconSuccess.classList.toggle('hidden', type !== 'success');
         iconError.classList.toggle('hidden', type !== 'error');
         msgEl.innerText = message;
         toast.classList.remove('hidden');
 
-        setTimeout(() => toast.classList.add('hidden'), 4000);
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.add('hidden'), 4000);
     }
 
     function renderInbox() {
         const container = document.getElementById('inboxItemsList');
         const unreadCount = messages.filter(m => !m.read_at).length;
-        
+
         document.getElementById('totalCountEl').innerText = messages.length;
         document.getElementById('unreadCountEl').innerText = unreadCount;
 
@@ -146,18 +165,18 @@
             const dateStr = new Date(msg.created_at).toLocaleDateString();
 
             return `
-                <div 
+                <div
                     onclick="selectMessage(${msg.id})"
                     class="p-4 cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-700/50 ${isSelected ? 'bg-slate-100/70 dark:bg-slate-700/40' : ''}"
                 >
                     <div class="flex justify-between items-start mb-1">
                         <span class="text-sm ${!isRead ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-700 dark:text-slate-300 font-medium'}">
-                            ${msg.name}
+                            ${esc(msg.name)}
                         </span>
-                        <span class="text-[10px] text-slate-400 tabular-nums">${dateStr}</span>
+                        <span class="text-[10px] text-slate-400 tabular-nums">${esc(dateStr)}</span>
                     </div>
-                    <p class="text-xs font-medium text-slate-600 dark:text-slate-300 truncate">${msg.subject || 'No Subject'}</p>
-                    <p class="text-xs text-slate-400 truncate mt-1">${msg.message}</p>
+                    <p class="text-xs font-medium text-slate-600 dark:text-slate-300 truncate">${esc(msg.subject || 'No Subject')}</p>
+                    <p class="text-xs text-slate-400 truncate mt-1">${esc(msg.message)}</p>
                 </div>
             `;
         }).join('');
@@ -202,10 +221,8 @@
             try {
                 await fetch(`/api/admin/contact-messages/${id}/read`, {
                     method: 'PUT',
-                    headers: {
-                        'Accept': 'application/json',
-                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
-                    }
+                    headers: apiHeaders(),
+                    credentials: 'same-origin'
                 });
             } catch (err) {
                 console.error('Failed to mark message as read', err);
@@ -228,10 +245,8 @@
         try {
             const res = await fetch(`/api/admin/contact-messages/${idToDelete}`, {
                 method: 'DELETE',
-                headers: {
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || ''
-                }
+                headers: apiHeaders(),
+                credentials: 'same-origin'
             });
 
             if (!res.ok) throw new Error('Failed to delete message');
@@ -257,4 +272,4 @@
     renderInbox();
 </script>
 
-</x-layouts.app>
+</x-layouts.admin>

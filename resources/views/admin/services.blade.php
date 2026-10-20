@@ -1,4 +1,4 @@
-<x-layouts.app title="Services & Pricing Catalog | Admin">
+<x-layouts.admin title="Services & Pricing Catalog | Admin">
 
 @php
 
@@ -223,7 +223,7 @@
 <script>
 (function () {
     // ---- Config -----------------------------------------------------------
-    // Original React client called '/admin/services' on the API base. Adjust if your routes differ.
+    // Adjust if your routes differ.
     const API_BASE = @json(url('/api/admin/services'));
     const FALLBACK_IMG = 'https://images.unsplash.com/photo-1517677208171-0bc6725a3e60?q=80&w=600&auto=format&fit=crop';
     const ICON_PATHS = {!! \Illuminate\Support\Js::from($iconPaths) !!};
@@ -254,7 +254,7 @@
         const host = $('toastHost');
         clearTimeout(toastTimer);
         host.innerHTML = `
-            <div class="fixed top-6 right-6 z-[60] max-w-sm flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4 ${ok
+            <div class="fixed top-6 right-6 z-[70] max-w-sm flex items-center gap-3 px-4 py-3 rounded-md shadow-lg border animate-in fade-in slide-in-from-top-4 ${ok
                 ? 'bg-white border-emerald-200 text-emerald-800 dark:bg-slate-800 dark:border-emerald-500/30 dark:text-emerald-400'
                 : 'bg-white border-red-200 text-red-800 dark:bg-slate-800 dark:border-red-500/30 dark:text-red-400'}">
                 ${svg(ok ? 'check-circle' : 'alert-circle', 'w-5 h-5 shrink-0')}
@@ -268,7 +268,7 @@
         const headers = {
             'Accept': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
-            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content'),
+            'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '',
         };
         let payload = body;
         if (body && !(body instanceof FormData)) {
@@ -636,7 +636,7 @@
         };
         try {
             await apiFetch(`/${serviceId}/pricing`, { method: 'POST', body: payload });
-            activeServiceId = null; // original behaviour: close drawer after saving
+            activeServiceId = null; // close drawer after saving
             showToast('success', 'Pricing rule added successfully.');
             await fetchServices();
         } catch (err) {
@@ -697,4 +697,4 @@
 })();
 </script>
 
-</x-layouts.app>
+</x-layouts.admin>

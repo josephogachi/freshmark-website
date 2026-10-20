@@ -142,6 +142,8 @@ Route::middleware('guest')->group(function () {
         return view('auth.login');
     })->name('login');
 
+    Route::post('/staff/login', [AuthController::class, 'login']);
+
     Route::get('/register', function () {
         return view('auth.register');
     })->name('register');
