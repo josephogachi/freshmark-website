@@ -15,13 +15,13 @@
     }
 @endphp
 
-<!-- JSBarcode for the receipt modal -->
+<!-- JSBarcode (used to draw the receipt barcode) -->
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.5/dist/JsBarcode.all.min.js"></script>
 
 {{-- Toast host (unified notification toast) --}}
-<div id="toastHost" class="print:hidden"></div>
+<div id="toastHost"></div>
 
-<div class="w-full flex flex-col lg:flex-row gap-5 lg:h-[calc(100vh-7rem)] print:hidden font-sans pb-12 lg:pb-0 bg-[#F4F5F7] dark:bg-slate-900">
+<div class="w-full flex flex-col lg:flex-row gap-5 lg:h-[calc(100vh-7rem)] font-sans pb-12 lg:pb-0 bg-[#F4F5F7] dark:bg-slate-900">
 
     <!-- ================= LEFT PANEL: SERVICE MENU ================= -->
     <div class="flex-1 bg-white dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden">
@@ -236,88 +236,56 @@
     </div>
 </div>
 
-<!-- ================= RECEIPT MODAL ================= -->
-<style type="text/css" media="print">
-    @page {
-        size: 58mm auto;
-        margin: 0mm;
-    }
-</style>
+<!-- ================= RECEIPT MODAL (thermal preview + print) ================= -->
+<div id="receiptModal" class="hidden fixed inset-0 z-[60] items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in">
+    <div class="bg-white dark:bg-slate-800 shadow-xl rounded-md border border-slate-200 dark:border-slate-700 overflow-hidden w-full max-w-sm flex flex-col max-h-[94vh]">
 
-<div id="receiptModal" class="hidden fixed inset-0 z-[60] items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-in fade-in print:static print:bg-transparent print:p-0 print:block">
-    <div class="bg-white shadow-xl rounded-md border border-slate-200 overflow-hidden text-slate-900 w-80 print:shadow-none print:w-[58mm] print:m-0 print:p-0 print:border-none print:rounded-none font-mono flex flex-col max-h-[90vh]">
+        <div class="px-4 py-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-3">
+            <h3 class="text-sm font-semibold text-slate-900 dark:text-white">Receipt Preview</h3>
 
-        <div class="p-6 print:p-2 overflow-y-auto flex-1 custom-scrollbar">
-            <div class="text-center border-b border-dashed border-slate-300 pb-4 mb-4">
-                <h2 class="text-xl print:text-lg font-bold uppercase tracking-widest">FRESHMARK</h2>
-                <p class="text-[10px] print:text-[9px] mt-1 font-medium uppercase tracking-widest text-slate-500">Dry Cleaners &amp; Laundry</p>
-                <p id="receiptOrderNum" class="text-xs print:text-[10px] mt-3 font-semibold bg-slate-100 p-1.5 rounded-sm print:rounded-none print:bg-transparent"></p>
-                <p id="receiptOrderDate" class="text-[10px] print:text-[9px] text-slate-500 mt-2"></p>
-            </div>
-
-            <div class="mb-4 text-xs print:text-[10px] border-b border-dashed border-slate-300 pb-4 space-y-1">
-                <p><span class="font-semibold text-slate-500 uppercase tracking-wider text-[10px] inline-block w-14">Client:</span> <span id="receiptCustomerName"></span></p>
-                <p><span class="font-semibold text-slate-500 uppercase tracking-wider text-[10px] inline-block w-14">Phone:</span> <span id="receiptCustomerPhone"></span></p>
-                <p class="mt-1 pt-1"><span class="font-semibold text-slate-500 uppercase tracking-wider text-[10px] inline-block w-14">Method:</span> <span id="receiptDeliveryMethod" class="font-bold uppercase"></span></p>
-                <p id="receiptRefCodeContainer" class="hidden mt-2 p-1.5 border border-slate-200 text-center font-semibold text-[10px] uppercase rounded-sm"></p>
-            </div>
-
-            <div class="border-b border-solid border-slate-800 pb-3 mb-3">
-                <div class="flex justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-                    <span>Item</span>
-                    <span>Amt</span>
-                </div>
-                <div id="receiptItemsContainer"></div>
-            </div>
-
-            <div class="border-b border-dashed border-slate-300 pb-4 mb-4 text-xs print:text-[10px]">
-                <div class="flex justify-between mb-1.5">
-                    <span class="font-semibold text-slate-500 uppercase">Subtotal:</span>
-                    <span id="receiptSubtotal" class="font-semibold"></span>
-                </div>
-                <div id="receiptDiscountRow" class="hidden justify-between mb-1.5">
-                    <span class="font-semibold text-slate-500 uppercase">Discount:</span>
-                    <span id="receiptDiscount" class="font-semibold"></span>
-                </div>
-                <div class="flex justify-between items-end mt-3 bg-slate-50 print:bg-transparent p-2 border border-slate-200 print:border-none rounded-sm print:p-0">
-                    <span class="font-bold uppercase tracking-widest text-sm">Total:</span>
-                    <span id="receiptTotal" class="text-xl print:text-base font-bold tabular-nums"></span>
-                </div>
-
-                <div class="flex justify-between items-end mt-3 px-1">
-                    <span class="font-semibold text-slate-500 uppercase text-[10px]">Status:</span>
-                    <span id="receiptPaymentStatus" class="font-semibold uppercase text-[10px] border px-2 py-0.5 rounded-sm print:border-none print:p-0"></span>
-                </div>
-
-                <div id="receiptBalanceRow" class="hidden justify-between items-end mt-2 px-1 bg-slate-100 print:bg-transparent p-1">
-                    <span class="font-bold text-slate-700 print:text-black uppercase text-[10px]">Balance Due:</span>
-                    <span id="receiptBalanceDue" class="font-bold uppercase text-[11px]"></span>
-                </div>
-            </div>
-
-            <div class="text-center bg-slate-50 print:bg-transparent border border-slate-200 print:border-slate-800 p-3 mb-5 rounded-sm print:rounded-none">
-                <p id="receiptExpectedLabel" class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-1"></p>
-                <p id="receiptExpectedTime" class="text-[13px] print:text-[11px] font-bold"></p>
-            </div>
-
-            <div class="flex flex-col items-center justify-center">
-                <p id="receiptScanLabel" class="text-[10px] font-semibold uppercase tracking-widest text-slate-500 mb-2"></p>
-                <div class="scale-75 print:scale-50 origin-top bg-white p-2 border border-slate-200 print:border-none rounded-sm">
-                    <svg id="receiptBarcode"></svg>
+            <div class="flex items-center gap-2">
+                <span class="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Paper</span>
+                <div class="flex bg-slate-100 dark:bg-slate-900 p-0.5 rounded-sm border border-slate-200 dark:border-slate-700">
+                    <button type="button" id="paper58" onclick="setPaperWidth(58)" class="px-3 py-1 text-xs font-medium rounded-sm transition-colors border border-transparent text-slate-500">58mm</button>
+                    <button type="button" id="paper80" onclick="setPaperWidth(80)" class="px-3 py-1 text-xs font-medium rounded-sm transition-colors border border-transparent text-slate-500">80mm</button>
                 </div>
             </div>
         </div>
 
-        <div class="p-4 bg-slate-50 border-t border-slate-200 flex gap-3 print:hidden relative z-10">
-            <button type="button" onclick="closeReceiptModal()" class="flex-1 py-2.5 rounded-sm font-medium text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 transition-colors">Close</button>
-            <button type="button" onclick="window.print()" class="flex-1 py-2.5 rounded-sm font-medium text-white bg-slate-900 hover:bg-slate-800 transition-colors flex items-center justify-center gap-2">
-                Print
-            </button>
+        <!-- Paper preview -->
+        <div class="flex-1 overflow-y-auto bg-slate-200 dark:bg-slate-900 p-4 flex justify-center custom-scrollbar">
+            <iframe id="receiptFrame" title="Receipt" class="bg-white shadow-md border-0" style="width:240px;height:400px;"></iframe>
+        </div>
+
+        <div class="p-4 bg-slate-50 dark:bg-slate-900/40 border-t border-slate-200 dark:border-slate-700 space-y-3">
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input type="checkbox" id="autoPrintToggle" class="w-4 h-4 rounded border-slate-300 text-slate-900 focus:ring-slate-900 cursor-pointer" onchange="setAutoPrint(this.checked)">
+                Print automatically after checkout
+            </label>
+            <div class="flex gap-3">
+                <button type="button" onclick="closeReceiptModal()" class="flex-1 py-2.5 rounded-sm text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">Close</button>
+                <button type="button" onclick="printReceipt()" class="flex-1 py-2.5 rounded-sm text-sm font-medium text-white bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-500 transition-colors flex items-center justify-center gap-2">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2" stroke-linecap="round" stroke-linejoin="round" /><rect x="6" y="14" width="12" height="8" rx="1" /></svg>
+                    Print Receipt
+                </button>
+            </div>
         </div>
     </div>
 </div>
 
 <script>
+    // ---------------------------------------------------------------------
+    // Business details printed on the receipt (edit these)
+    // ---------------------------------------------------------------------
+    const BUSINESS = {
+        name: 'FRESH MARK',
+        tagline: 'Dry Cleaners & Laundry',
+        address: 'Kitengela, Kenya',
+        phone: '',                       // e.g. '0712 345 678' (hidden when empty)
+        footerNote: 'Thank you for choosing Fresh Mark!',
+        pickupNote: 'Please present this receipt when collecting your items.'
+    };
+
     // --- Helpers ---
     const csrfToken = () => document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
 
@@ -672,89 +640,315 @@
         }
     }
 
-    // --- Receipt Modal Logic ---
-    function showReceiptModal(order) {
-        document.getElementById('receiptOrderNum').innerText = `Order: ${order.order_number}`;
-        document.getElementById('receiptOrderDate').innerText = new Date(order.created_at).toLocaleString();
+    // =====================================================================
+    // THERMAL RECEIPT
+    // The receipt is its own small HTML document rendered in an iframe. The
+    // modal shows it as a preview and the Print button prints that same
+    // iframe, so nothing from the admin layout (menus, header) is printed and
+    // the paper size is controlled by the receipt, not the page.
+    // =====================================================================
+    let currentReceiptOrder = null;
+    let paperWidth = 58;          // 58 or 80 (mm)
+    let autoPrint = false;
 
-        document.getElementById('receiptCustomerName').innerText = order.customer?.name || 'Walk-in';
-        document.getElementById('receiptCustomerPhone').innerText = order.customer?.phone || '-';
-        document.getElementById('receiptDeliveryMethod').innerText = order.delivery_method;
+    try {
+        const savedPaper = parseInt(localStorage.getItem('pos_paper_width'), 10);
+        if (savedPaper === 58 || savedPaper === 80) paperWidth = savedPaper;
+        autoPrint = localStorage.getItem('pos_auto_print') === '1';
+    } catch (_) { /* storage unavailable */ }
 
-        if (order.customer?.referral_code) {
-            document.getElementById('receiptRefCodeContainer').innerText = `Ref Code: ${order.customer.referral_code}`;
-            document.getElementById('receiptRefCodeContainer').classList.remove('hidden');
-        } else {
-            document.getElementById('receiptRefCodeContainer').classList.add('hidden');
+    const PAPER = {
+        // contentMm = printable width (paper minus the printer's unprintable edges)
+        58: { contentMm: 48, fontPx: 11, titlePx: 19, totalPx: 17, barcodeH: 44 },
+        80: { contentMm: 72, fontPx: 13, titlePx: 24, totalPx: 20, barcodeH: 54 }
+    };
+
+    const money = n => Number(n || 0).toLocaleString('en-KE', { maximumFractionDigits: 2 });
+
+    function fmtDateTime(d) {
+        const dt = new Date(d);
+        if (isNaN(dt)) return { date: '-', time: '' };
+        return {
+            date: dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+            time: dt.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase()
+        };
+    }
+
+    // Draws a Code128 barcode as an inline SVG string (scales to the paper width)
+    function barcodeSvg(value, heightPx) {
+        try {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            JsBarcode(svg, String(value), { format: 'CODE128', width: 2, height: 60, margin: 0, displayValue: false });
+            const w = parseFloat(svg.getAttribute('width')) || 300;
+            const h = parseFloat(svg.getAttribute('height')) || 60;
+            svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+            svg.setAttribute('preserveAspectRatio', 'none');
+            svg.setAttribute('shape-rendering', 'crispEdges');
+            svg.removeAttribute('width');
+            svg.removeAttribute('height');
+            svg.setAttribute('style', `width:100%;height:${heightPx}px;display:block`);
+            return svg.outerHTML;
+        } catch (err) {
+            console.error('Barcode failed', err);
+            return '';
         }
+    }
 
-        // Items
-        const itemsHtml = (order.items || []).map(item => `
-            <div class="flex justify-between items-start text-xs print:text-[10px] mb-2 leading-tight">
-                <div class="pr-2">
-                    <p class="font-semibold">${esc(item.pricing_rule?.item_name || 'Service Item')}</p>
-                    <p class="text-[10px] text-slate-500">x${esc(item.quantity)} @ ${Number(item.unit_price).toLocaleString()}</p>
+    function buildReceiptDocument(order, width) {
+        const p = PAPER[width];
+        const isDelivery = order.delivery_method === 'delivery';
+        const isPaid = order.payment_status === 'paid';
+        const created = fmtDateTime(order.created_at);
+        const expected = new Date(order.collection_time);
+        const expectedDate = isNaN(expected) ? '-' : expected.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+        const expectedTime = isNaN(expected) ? '' : expected.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
+
+        const total = Number(order.total_amount || 0);
+        const discount = Number(order.discount || 0);
+        const subtotal = total + discount;
+        const items = order.items || [];
+        const itemCount = items.reduce((s, i) => s + Number(i.quantity || 0), 0);
+        const barcodeValue = order.tracking_barcode || order.order_number;
+
+        const itemsHtml = items.map(item => `
+            <div class="item">
+                <div class="item-name">${esc(item.pricing_rule?.item_name || 'Service Item')}</div>
+                <div class="row">
+                    <span>${esc(item.quantity)} x ${money(item.unit_price)}</span>
+                    <span class="b">${money(item.subtotal)}</span>
                 </div>
-                <p class="font-semibold">${Number(item.subtotal).toLocaleString()}</p>
-            </div>
-        `).join('');
-        document.getElementById('receiptItemsContainer').innerHTML = itemsHtml;
+            </div>`).join('');
 
-        const subtotal = Number(order.total_amount) + Number(order.discount);
-        document.getElementById('receiptSubtotal').innerText = subtotal.toLocaleString();
+        const refHtml = order.customer?.referral_code ? `
+            <div class="box center">
+                <div class="small caps">Refer a friend</div>
+                <div class="b" style="font-size:${p.fontPx + 2}px;letter-spacing:2px">${esc(order.customer.referral_code)}</div>
+                <div class="small">Share your code &amp; earn rewards</div>
+            </div>` : '';
 
-        if (Number(order.discount) > 0) {
-            document.getElementById('receiptDiscountRow').classList.remove('hidden');
-            document.getElementById('receiptDiscountRow').classList.add('flex');
-            document.getElementById('receiptDiscount').innerText = Number(order.discount).toLocaleString();
-        } else {
-            document.getElementById('receiptDiscountRow').classList.add('hidden');
-            document.getElementById('receiptDiscountRow').classList.remove('flex');
+        const contactLines = [BUSINESS.address, BUSINESS.phone ? 'Tel: ' + BUSINESS.phone : '']
+            .filter(Boolean).map(l => `<div class="small">${esc(l)}</div>`).join('');
+
+        return `<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Receipt ${esc(order.order_number)}</title>
+<style id="pageStyle">@page { size: ${width}mm auto; margin: 0; }</style>
+<style>
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html, body { margin: 0; padding: 0; background: #fff; color: #000; }
+    body {
+        width: ${width}mm;
+        padding: 3mm ${(width - p.contentMm) / 2}mm 10mm;
+        font-family: "Courier New", "DejaVu Sans Mono", ui-monospace, monospace;
+        font-size: ${p.fontPx}px;
+        line-height: 1.35;
+        font-weight: 600;
+    }
+    @media screen { body { zoom: ${width === 58 ? 1.15 : 1.0}; } }
+    .center { text-align: center; }
+    .b { font-weight: 800; }
+    .caps { text-transform: uppercase; letter-spacing: 1px; }
+    .small { font-size: ${p.fontPx - 2}px; font-weight: 600; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+    .row > span:first-child { min-width: 0; }
+    .brand { font-size: ${p.titlePx}px; font-weight: 900; letter-spacing: 3px; line-height: 1.1; }
+    .tagline { font-size: ${p.fontPx - 2}px; letter-spacing: 2px; text-transform: uppercase; margin-top: 2px; }
+    .dash { border: 0; border-top: 1px dashed #000; margin: 7px 0; }
+    .solid { border: 0; border-top: 2px solid #000; margin: 7px 0; }
+    .title { text-align: center; font-weight: 900; letter-spacing: 3px; text-transform: uppercase; margin: 2px 0 6px; }
+    .label { display: inline-block; min-width: ${width === 58 ? 7 : 8}ch; text-transform: uppercase; font-size: ${p.fontPx - 2}px; font-weight: 600; }
+    .meta > div { margin-bottom: 1px; word-break: break-word; }
+    .thead { text-transform: uppercase; font-size: ${p.fontPx - 2}px; font-weight: 800; letter-spacing: 1px; }
+    .item { margin: 5px 0; }
+    .item-name { font-weight: 800; word-break: break-word; }
+    .total-box { border: 2px solid #000; padding: 4px 6px; margin: 7px 0; }
+    .total-box .row { align-items: center; }
+    .total-label { font-weight: 900; letter-spacing: 2px; text-transform: uppercase; }
+    .total-amt { font-size: ${p.totalPx}px; font-weight: 900; }
+    .badge { display: inline-block; border: 1.5px solid #000; padding: 0 5px; font-weight: 900; text-transform: uppercase; letter-spacing: 1px; }
+    .badge.inv { background: #000; color: #fff; }
+    .box { border: 1px solid #000; padding: 4px 6px; margin: 7px 0; }
+    .barcode-wrap { margin: 8px 0 3px; padding: 0 2mm; }
+    .foot { margin-top: 8px; }
+    .cut { height: 6mm; }
+</style></head>
+<body>
+
+    <div class="center">
+        <div class="brand">${esc(BUSINESS.name)}</div>
+        <div class="tagline">${esc(BUSINESS.tagline)}</div>
+        <div style="margin-top:4px">${contactLines}</div>
+    </div>
+
+    <hr class="solid">
+    <div class="title">Sales Receipt</div>
+
+    <div class="meta">
+        <div class="row"><span class="label">Receipt</span><span class="b">${esc(order.order_number)}</span></div>
+        <div class="row"><span class="label">Date</span><span>${esc(created.date)}</span></div>
+        <div class="row"><span class="label">Time</span><span>${esc(created.time)}</span></div>
+    </div>
+
+    <hr class="dash">
+
+    <div class="meta">
+        <div><span class="label">Client</span><span class="b">${esc(order.customer?.name || 'Walk-in')}</span></div>
+        <div><span class="label">Phone</span><span>${esc(order.customer?.phone || '-')}</span></div>
+        <div><span class="label">Method</span><span class="b caps">${isDelivery ? 'Delivery' : 'Pickup'}</span></div>
+    </div>
+
+    <hr class="solid">
+
+    <div class="row thead"><span>Item / Qty x Price</span><span>Amount</span></div>
+    <hr class="dash" style="margin:4px 0">
+    ${itemsHtml || '<div class="center small">No items</div>'}
+    <hr class="dash">
+    <div class="row small"><span>Total items</span><span class="b">${itemCount}</span></div>
+
+    <div style="margin-top:6px">
+        <div class="row"><span>Subtotal</span><span>${money(subtotal)}</span></div>
+        ${discount > 0 ? `<div class="row"><span>Loyalty discount</span><span>- ${money(discount)}</span></div>` : ''}
+    </div>
+
+    <div class="total-box">
+        <div class="row">
+            <span class="total-label">Total</span>
+            <span class="total-amt">KES ${money(total)}</span>
+        </div>
+    </div>
+
+    <div class="row" style="align-items:center">
+        <span class="label" style="min-width:0">Payment</span>
+        ${isPaid
+            ? `<span class="badge">PAID &middot; ${esc(String(order.payment_method || '').toUpperCase())}</span>`
+            : `<span class="badge inv">UNPAID</span>`}
+    </div>
+    ${!isPaid ? `
+    <div class="box center" style="border-width:2px">
+        <div class="small caps">Balance due</div>
+        <div class="b" style="font-size:${p.totalPx}px">KES ${money(total)}</div>
+        <div class="small">Payable on ${isDelivery ? 'delivery' : 'collection'}</div>
+    </div>` : ''}
+
+    <hr class="solid">
+
+    <div class="center">
+        <div class="small caps">${isDelivery ? 'Expected delivery' : 'Expected pickup'}</div>
+        <div class="b" style="font-size:${p.fontPx + 2}px">${esc(expectedDate)}</div>
+        <div class="b">${esc(expectedTime)}</div>
+    </div>
+
+    <hr class="dash">
+
+    <div class="center small caps">Scan at ${isDelivery ? 'dispatch' : 'pickup'}</div>
+    <div class="barcode-wrap">${barcodeSvg(barcodeValue, p.barcodeH)}</div>
+    <div class="center small" style="letter-spacing:1px">${esc(barcodeValue)}</div>
+
+    ${refHtml}
+
+    <hr class="dash">
+    <div class="center foot">
+        <div class="b">${esc(BUSINESS.footerNote)}</div>
+        <div class="small" style="margin-top:3px">${esc(BUSINESS.pickupNote)}</div>
+        <div class="small" style="margin-top:6px">Printed ${esc(fmtDateTime(new Date()).date)} ${esc(fmtDateTime(new Date()).time)}</div>
+    </div>
+    <div class="cut"></div>
+
+</body></html>`;
+    }
+
+    function renderReceiptFrame() {
+        if (!currentReceiptOrder) return;
+        const frame = document.getElementById('receiptFrame');
+        const width = paperWidth;
+        const p = PAPER[width];
+
+        // Preview width mirrors the real paper width (scaled up a little for readability)
+        const previewPx = Math.round(width * 3.78 * (width === 58 ? 1.15 : 1.0));
+        frame.style.width = previewPx + 'px';
+        frame.style.height = '400px';
+
+        frame.onload = () => {
+            try {
+                const doc = frame.contentDocument;
+                if (!doc || !doc.body) return;
+                const contentPx = doc.documentElement.scrollHeight;
+                frame.style.height = (contentPx + 4) + 'px';
+
+                // Tell the printer the exact page height so no blank paper is fed
+                const zoom = width === 58 ? 1.15 : 1.0;
+                const heightMm = Math.ceil((contentPx / zoom) * 25.4 / 96) + 2;
+                const style = doc.getElementById('pageStyle');
+                if (style) style.textContent = `@page { size: ${width}mm ${heightMm}mm; margin: 0; }`;
+            } catch (e) { console.error(e); }
+        };
+        frame.srcdoc = buildReceiptDocument(currentReceiptOrder, width);
+    }
+
+    function updatePaperButtons() {
+        setSegment({
+            58: document.getElementById('paper58'),
+            80: document.getElementById('paper80')
+        }, String(paperWidth));
+    }
+
+    function setPaperWidth(mm) {
+        paperWidth = mm;
+        try { localStorage.setItem('pos_paper_width', String(mm)); } catch (_) {}
+        updatePaperButtons();
+        renderReceiptFrame();
+    }
+
+    function setAutoPrint(on) {
+        autoPrint = !!on;
+        try { localStorage.setItem('pos_auto_print', on ? '1' : '0'); } catch (_) {}
+    }
+
+    function printReceipt() {
+        const frame = document.getElementById('receiptFrame');
+        try {
+            frame.contentWindow.focus();
+            frame.contentWindow.print();
+        } catch (e) {
+            console.error(e);
+            showToast('error', 'Could not open the print dialog. Check your printer or print service.');
         }
+    }
 
-        document.getElementById('receiptTotal').innerText = `KES ${Number(order.total_amount).toLocaleString()}`;
-
-        const statusEl = document.getElementById('receiptPaymentStatus');
-        statusEl.innerText = `${order.payment_status} ${order.payment_status === 'paid' ? `(${order.payment_method})` : ''}`;
-        statusEl.className = `font-semibold uppercase text-[10px] border px-2 py-0.5 rounded-sm print:border-none print:p-0 ${order.payment_status === 'paid' ? 'border-slate-800' : 'border-slate-400'}`;
-
-        const balanceRow = document.getElementById('receiptBalanceRow');
-        if (order.payment_status === 'unpaid') {
-            balanceRow.classList.remove('hidden');
-            balanceRow.classList.add('flex');
-            document.getElementById('receiptBalanceDue').innerText = `KES ${Number(order.total_amount).toLocaleString()}`;
-        } else {
-            balanceRow.classList.add('hidden');
-            balanceRow.classList.remove('flex');
-        }
-
-        document.getElementById('receiptExpectedLabel').innerText = `Expected ${order.delivery_method === 'delivery' ? 'Delivery' : 'Pickup'} On:`;
-        document.getElementById('receiptExpectedTime').innerText = new Date(order.collection_time).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-
-        document.getElementById('receiptScanLabel').innerText = `Scan at ${order.delivery_method === 'delivery' ? 'Dispatch' : 'Pickup'}`;
-
-        // Initialize Barcode
-        JsBarcode("#receiptBarcode", order.tracking_barcode || order.order_number, {
-            width: 2,
-            height: 40,
-            fontSize: 14,
-            margin: 0,
-            displayValue: true
-        });
+    function showReceiptModal(order) {
+        currentReceiptOrder = order;
+        document.getElementById('autoPrintToggle').checked = autoPrint;
+        updatePaperButtons();
 
         const modal = document.getElementById('receiptModal');
         modal.classList.remove('hidden');
         modal.classList.add('flex');
+
+        const frame = document.getElementById('receiptFrame');
+        const previousOnload = null;
+        renderReceiptFrame();
+
+        if (autoPrint) {
+            // Wait for the receipt (and barcode) to finish rendering, then print
+            const original = frame.onload;
+            frame.onload = () => {
+                if (original) original();
+                setTimeout(printReceipt, 250);
+            };
+        }
     }
 
     function closeReceiptModal() {
         const modal = document.getElementById('receiptModal');
         modal.classList.add('hidden');
         modal.classList.remove('flex');
+        document.getElementById('receiptFrame').srcdoc = '';
+        currentReceiptOrder = null;
     }
 
     // Draw the empty-cart state on first load
     renderCart();
+    updatePaperButtons();
 </script>
 
 </x-layouts.admin>

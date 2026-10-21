@@ -45,7 +45,7 @@ Route::get('/service', function (Request $request) {
     $id = $request->query('id');
     $service = DB::table('service_types')->where('id', $id)->first();
     if (!$service) abort(404);
-    
+
     return view('service-details', compact('service'));
 });
 
@@ -87,7 +87,7 @@ Route::middleware('auth')->group(function () {
 Route::middleware('guest')->group(function () {
     Route::get('/login', function () { return view('auth.login'); })->name('login');
     Route::get('/register', function () { return view('auth.register'); })->name('register');
-    
+
     Route::get('/reset-password', function (Request $request) {
         return view('auth.reset-password', [
             'token' => $request->query('token'),
@@ -97,13 +97,13 @@ Route::middleware('guest')->group(function () {
 
     Route::get('/staff/login', function () { return view('auth.staff-login'); })->name('staff.login');
     Route::post('/staff/login', [AuthController::class, 'login']);
-    
+
     Route::get('/staff/forgot-password', function () { return view('auth.staff-forgot-password'); })->name('staff.password.request');
 });
 
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
-    
+
     Route::get('/verify-email', function (Request $request) {
         return view('auth.verify-email', ['error' => $request->query('error')]);
     })->name('verification.notice');
@@ -118,6 +118,7 @@ Route::middleware('auth')->group(function () {
 Route::prefix('api')->group(function () {
 
     // --- TEMPORARY SETUP ROUTES ---
+    // (Run each once, then delete these two routes - they are public.)
     Route::get('/setup-newsletter-table', function () {
         if (!Schema::hasTable('newsletter_subscribers')) {
             Schema::create('newsletter_subscribers', function (Blueprint $table) {
@@ -176,7 +177,7 @@ Route::prefix('api')->group(function () {
 
         // 🟡 BUSINESS OWNER & STORE MANAGER (Super Admin & Admin)
         Route::middleware('role:super_admin,admin')->group(function () {
-            
+
             // Branch Management
             Route::get('/admin/branches', [BranchController::class, 'index']);
             Route::post('/admin/branches', [BranchController::class, 'store']);
@@ -196,16 +197,23 @@ Route::prefix('api')->group(function () {
             Route::delete('/admin/services/{id}', [ServicePricingController::class, 'destroy']);
             Route::post('/admin/services/{id}/pricing', [ServicePricingController::class, 'storePricing']);
             Route::delete('/admin/services/{serviceId}/pricing/{ruleId}', [ServicePricingController::class, 'destroyPricing']);
-            
+
             // Order Management
             Route::post('/admin/orders/bulk-delete', [OrderController::class, 'bulkDelete']);
             Route::delete('/admin/orders/{id}', [OrderController::class, 'destroy']);
-            Route::get('/admin/orders/{id}', [OrderController::class, 'show']); 
+            Route::get('/admin/orders/{id}', [OrderController::class, 'show']);
             Route::post('/admin/orders/{id}/status', [OrderController::class, 'updateStatus']);
+
+            // Customer Management (admin-only actions)
+            // Reports use their own URL so they can never be mistaken for a customer ID.
+            Route::get('/admin/customer-reports', [CustomerController::class, 'report']);
+            Route::post('/admin/customers/bulk-delete', [CustomerController::class, 'bulkDelete']);
+            // Editing is further restricted to super_admin inside CustomerController::update()
+            Route::put('/admin/customers/{id}', [CustomerController::class, 'update'])->whereNumber('id');
 
             // CMS Settings
             Route::post('/admin/settings', [SettingController::class, 'update']);
-            
+
             // Expenses
             Route::get('/admin/expenses', [ExpenseController::class, 'index']);
             Route::post('/admin/expenses', [ExpenseController::class, 'store']);
@@ -231,7 +239,7 @@ Route::prefix('api')->group(function () {
         // 🟢 DAILY OPERATIONS (All Admins, Frontdesk & Staff)
         Route::get('/admin/dashboard', [DashboardController::class, 'index']);
         Route::get('/admin/services', [ServicePricingController::class, 'index']);
-        
+
         Route::get('/admin/notifications', [NotificationController::class, 'index']);
         Route::post('/admin/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
         Route::post('/admin/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
@@ -246,32 +254,33 @@ Route::prefix('api')->group(function () {
         Route::prefix('staff')->group(function () {
             Route::post('/logout', [AuthController::class, 'logout']);
             Route::get('/me', [AuthController::class, 'me']);
-            
+
             Route::get('/pos/orders', [OrderController::class, 'index']);
             Route::post('/pos/orders', [OrderController::class, 'storePOSOrder']);
             Route::get('/pos/orders/scan/{barcode}', [OrderController::class, 'scanBarcode']);
-            
+
             Route::post('/pos/orders/{id}/status', [OrderController::class, 'updateStatus']);
             Route::post('/pos/orders/{id}/pay', [OrderController::class, 'markAsPaid']);
-            
+
             Route::post('/mpesa/pay', [MpesaController::class, 'initiatePayment']);
-            Route::get('/customers/lookup', [CustomerController::class, 'lookup']); 
+            Route::get('/customers/lookup', [CustomerController::class, 'lookup']);
         });
 
+        // Customers: viewing & loyalty (all admins / frontdesk / staff)
         Route::get('/admin/customers', [CustomerController::class, 'index']);
         Route::get('/admin/customers/export', [CustomerController::class, 'exportContacts']);
-        Route::get('/admin/customers/{id}', [CustomerController::class, 'show']);
-        Route::post('/admin/customers/{id}/loyalty', [CustomerController::class, 'adjustLoyalty']);
+        Route::get('/admin/customers/{id}', [CustomerController::class, 'show'])->whereNumber('id');
+        Route::post('/admin/customers/{id}/loyalty', [CustomerController::class, 'adjustLoyalty'])->whereNumber('id');
 
         // 🔵 CUSTOMER PORTAL
         Route::prefix('customer')->group(function () {
             Route::post('/logout', [CustomerAuthController::class, 'logout']);
             Route::get('/me', [CustomerAuthController::class, 'me']);
             Route::put('/profile', [CustomerAuthController::class, 'updateProfile']);
-            
+
             Route::get('/orders', [OrderController::class, 'customerOrders']);
             Route::post('/orders', [OrderController::class, 'storeOnlineOrder']);
-            
+
             Route::get('/reviews', [ReviewController::class, 'customerIndex']);
             Route::post('/reviews', [ReviewController::class, 'store']);
 
