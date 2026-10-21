@@ -1,11 +1,11 @@
 <x-layouts.admin title="Point of Sale (Orders) | Admin">
 
 @php
-    // Fetch services and their pricing rules on the server
+    // Fetch services and their pricing rules on the server using the correct table names
     try {
-        $services = \Illuminate\Support\Facades\DB::table('services')->get()->map(function ($service) {
+        $services = \Illuminate\Support\Facades\DB::table('service_types')->get()->map(function ($service) {
             $service->pricing_rules = \Illuminate\Support\Facades\DB::table('pricing_rules')
-                ->where('service_id', $service->id)
+                ->where('service_type_id', $service->id)
                 ->get();
             return $service;
         });
@@ -635,9 +635,15 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await response.json();
+            let data = {};
+            try { data = await response.json(); } catch (_) { /* server returned a non-JSON page */ }
 
-            if (!response.ok) throw new Error(data.message || 'Failed to place order');
+            if (!response.ok) {
+                let msg = data.message || `Server error (${response.status})`;
+                if (data.errors) msg += '\n' + Object.values(data.errors).flat().join('\n');
+                if (data.error) msg += '\n' + data.error;   // real exception text (only sent when APP_DEBUG=true)
+                throw new Error(msg);
+            }
 
             // Render Receipt Modal
             showReceiptModal(data.order);
