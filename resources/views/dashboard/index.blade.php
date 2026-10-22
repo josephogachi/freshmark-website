@@ -1,312 +1,307 @@
 <x-layouts.app title="Customer Dashboard | FreshMark">
 
 @php
-    $customer = auth('sanctum')->user() ?? auth()->user();
-    
-    // Redirect if session is somehow invalid
-    if (!$customer) {
-        header("Location: /login");
-        exit;
+    // The route is protected by "auth:customer", so a signed-in customer is always available here.
+    $customer = auth('customer')->user();
+    abort_unless($customer, 401);
+
+    $orders = collect([]);
+    $reviews = collect([]);
+
+    try {
+        // Orders (this customer only)
+        $orders = \Illuminate\Support\Facades\DB::table('orders')
+            ->where('customer_id', $customer->id)
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        $orderItems = \Illuminate\Support\Facades\DB::table('order_items')
+            ->whereIn('order_id', $orders->pluck('id'))
+            ->get()
+            ->groupBy('order_id');
+
+        foreach ($orders as $order) {
+            $order->items = $orderItems->get($order->id) ?? collect([]);
+            $order->item_count = (int) $order->items->sum('quantity') ?: $order->items->count();
+        }
+
+        // Reviews (this customer only)
+        $reviews = \Illuminate\Support\Facades\DB::table('reviews')
+            ->where('customer_id', $customer->id)
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        foreach ($reviews as $rev) {
+            $revOrder = $orders->firstWhere('id', $rev->order_id);
+            $rev->order_number = $revOrder ? $revOrder->order_number : null;
+        }
+    } catch (\Throwable $e) {
+        \Log::error('Customer dashboard load failed: ' . $e->getMessage());
     }
 
-    // Fetch Orders
-    $orders = \Illuminate\Support\Facades\DB::table('orders')
-        ->where('customer_id', $customer->id)
-        ->orderBy('created_at', 'desc')
-        ->get();
-        
-    $orderIds = $orders->pluck('id');
-    $orderItems = \Illuminate\Support\Facades\DB::table('order_items')
-        ->whereIn('order_id', $orderIds)
-        ->get()
-        ->groupBy('order_id');
+    $activeOrders     = $orders->filter(fn ($o) => ! in_array($o->status, ['delivered', 'cancelled']));
+    $completedOrders  = $orders->filter(fn ($o) => $o->status === 'delivered');
+    $reviewedOrderIds = $reviews->pluck('order_id')->filter()->all();
 
-    foreach($orders as $order) {
-        $order->items = $orderItems->get($order->id) ?? collect([]);
-    }
+    // Greeting (Nairobi time)
+    $hour      = now('Africa/Nairobi')->hour;
+    $greeting  = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
+    $firstName = \Illuminate\Support\Str::before(trim($customer->name), ' ');
 
-    $activeOrders = $orders->filter(fn($o) => !in_array($o->status, ['delivered', 'cancelled']));
-    $completedOrders = $orders->filter(fn($o) => $o->status === 'delivered');
+    // Loyalty math (25 pts = KES 10 -> 1 pt = KES 0.40). Redemption unlocks at KES 200 (= 500 pts).
+    $loyaltyPoints            = (float) ($customer->loyalty_balance ?? 0);
+    $pointsWorthKsh           = $loyaltyPoints * 0.40;
+    $canRedeemPoints          = $pointsWorthKsh >= 200;
+    $remainingPointsForReward = max(0, (int) ceil((200 - $pointsWorthKsh) / 0.40));
+    $loyaltyPct               = (int) min(100, round(($pointsWorthKsh / 200) * 100));
 
-    // Fetch Reviews
-    $reviews = \Illuminate\Support\Facades\DB::table('reviews')
-        ->where('customer_id', $customer->id)
-        ->orderBy('created_at', 'desc')
-        ->get();
-        
-    foreach($reviews as $rev) {
-        $revOrder = $orders->firstWhere('id', $rev->order_id);
-        $rev->order_number = $revOrder ? $revOrder->order_number : null;
-    }
+    $isVerified = ! empty($customer->email_verified_at) || empty($customer->email);
 
-    $settings = \App\Models\Setting::first() ?? (object)[];
+    // Completion ring on the "Total orders" card
+    $completionPct = $orders->count() > 0 ? (int) round(($completedOrders->count() / $orders->count()) * 100) : 0;
 
-    // Intelligent Greeting
-    $hour = now()->hour;
-    $greeting = 'Good evening';
-    if ($hour < 12) $greeting = 'Good morning';
-    elseif ($hour < 18) $greeting = 'Good afternoon';
+    // Share link for the referral card
+    $shareText = "Hi! I use FreshMark Dry Cleaners for my laundry. Sign up with my referral code {$customer->referral_code} and we both earn loyalty points. " . url('/register');
+    $shareUrl  = 'https://wa.me/?text=' . rawurlencode($shareText);
 
-    // Loyalty Math
-    $loyaltyPoints = (float)($customer->loyalty_balance ?? 0);
-    $pointsWorthKsh = $loyaltyPoints * 0.40;
-    $canRedeemPoints = $pointsWorthKsh >= 200;
-    $remainingPointsForReward = ceil((200 - $pointsWorthKsh) / 0.40);
-
-    $isVerified = !empty($customer->email_verified_at) || empty($customer->email);
-
-    // Progress Helper
-    function getProgressStep($status) {
-        $status = strtolower($status);
+    $progressStep = function ($status) {
+        $status = strtolower((string) $status);
         if (str_contains($status, 'received')) return 0;
-        if (str_contains($status, 'washing')) return 1;
-        if (str_contains($status, 'drying')) return 2;
-        if (str_contains($status, 'ironing')) return 3;
-        if (str_contains($status, 'ready')) return 4;
+        if (str_contains($status, 'washing'))  return 1;
+        if (str_contains($status, 'drying'))   return 2;
+        if (str_contains($status, 'ironing'))  return 3;
+        if (str_contains($status, 'ready'))    return 4;
         if (str_contains($status, 'delivered')) return 5;
         return 0;
-    }
+    };
+
+    $statusBadge = function ($status) {
+        $s = strtolower((string) $status);
+        if (str_contains($s, 'ready')) {
+            return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20';
+        }
+        if (str_contains($s, 'received')) {
+            return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:border-slate-600';
+        }
+        return 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20';
+    };
+
+    $card  = 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl';
+    $label = 'text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider';
+    $field = 'w-full border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 rounded-md px-3 py-2.5 text-sm text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-[#f97316] focus:border-[#f97316] transition-colors';
+    $steps = ['Received', 'Washing', 'Drying', 'Ironing', 'Ready'];
+
+    $tips = [
+        ['title' => 'Place a pickup',            'text' => 'Tap New order, add your garments, then choose a time and address. Allow location access so we can confirm you are within 15 km of Kitengela.', 'icon' => '<path d="M12 5v14M5 12h14"/>'],
+        ['title' => 'Follow your laundry',       'text' => 'Active orders shows five stages: Received, Washing, Drying, Ironing and Ready. We also message you the moment it is ready.',                  'icon' => '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'],
+        ['title' => 'Collect with your barcode', 'text' => 'When an order is ready, a barcode appears on it. Show it at the counter (or to our rider) and your clothes are handed over.',                'icon' => '<path d="M4 6v12M8 6v12M12 6v12M16 6v12M20 6v12"/>'],
+        ['title' => 'Earn and use points',       'text' => 'Paid orders earn loyalty points. Once your balance is worth KES 200 (500 points) tick "Use loyalty points" at checkout to save.',          'icon' => '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'],
+        ['title' => 'Invite friends',            'text' => 'Share your referral code. When a friend signs up with it you earn bonus points towards your next wash.',                                    'icon' => '<path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>'],
+        ['title' => 'Keep your profile current', 'text' => 'Use the person icon at the top to update your phone, email or password. Verifying your email unlocks online pickup requests.',                  'icon' => '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>'],
+    ];
 @endphp
 
-<!-- Include JsBarcode for the tracking barcodes -->
+<!-- Tracking barcodes -->
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.0/dist/JsBarcode.all.min.js"></script>
 
-<div class="w-full font-sans text-slate-800 bg-[#F4F6F8] min-h-screen pt-24 sm:pt-28 pb-16">
-    <main class="max-w-6xl mx-auto px-4 sm:px-6 w-full space-y-6">
-        
-        <!-- =========================================
-             1. INTELLIGENT WELCOME HEADER
-        ========================================= -->
-        <div class="bg-white rounded-2xl p-6 md:p-8 shadow-sm border border-slate-200/60 relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-            <div class="absolute top-0 right-0 -mt-16 -mr-16 w-64 h-64 bg-gradient-to-br from-orange-50 to-indigo-50 rounded-full blur-3xl opacity-60 pointer-events-none"></div>
-            
-            <div class="relative z-10">
-                <h1 class="text-2xl sm:text-3xl font-bold text-[#1A1C4B] tracking-tight mb-1.5">
-                    {{ $greeting }}, {{ explode(' ', $customer->name)[0] }}
-                </h1>
-                <p class="text-sm text-slate-500 font-medium">
-                    You currently have <span class="text-[#f97316] font-semibold">{{ $activeOrders->count() }} active orders</span> in progress and <span class="font-semibold text-[#1A1C4B]">{{ number_format($loyaltyPoints) }} points</span> available.
-                </p>
-            </div>
-            
-            <div class="relative z-10 flex flex-wrap items-center gap-3 w-full md:w-auto">
-                @if($isVerified)
-                    <a href="/customer/orders/new" class="flex-1 md:flex-none bg-[#f97316] hover:bg-[#ea580c] text-white font-semibold py-2.5 px-6 rounded-xl text-sm transition-all shadow-md shadow-orange-500/20 hover:shadow-orange-500/30 hover:-translate-y-0.5 flex items-center justify-center gap-2">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                        Request Pickup
-                    </a>
-                @else
-                    <button onclick="document.getElementById('verificationModal').classList.remove('hidden')" class="flex-1 md:flex-none bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-700 font-semibold py-2.5 px-6 rounded-xl text-sm transition-colors flex items-center justify-center gap-2">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                        Verify Email
-                    </button>
-                @endif
-                
-                <div class="flex items-center gap-2">
-                    <button onclick="document.getElementById('settingsDrawer').classList.remove('hidden')" class="p-2.5 rounded-xl border border-slate-200 text-slate-600 bg-white hover:bg-slate-50 shadow-sm transition-all hover:-translate-y-0.5" title="Profile Settings">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                    </button>
-                    <button onclick="handleLogout()" class="p-2.5 rounded-xl border border-slate-200 text-slate-600 bg-white hover:bg-red-50 hover:text-red-600 hover:border-red-200 shadow-sm transition-all hover:-translate-y-0.5" title="Sign out">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                    </button>
-                </div>
-            </div>
-        </div>
+<div class="w-full font-sans text-slate-800 dark:text-slate-200 bg-slate-50 dark:bg-slate-900 min-h-screen pt-24 sm:pt-28 pb-16">
 
-        <!-- =========================================
-             2. METRICS, LOYALTY REDEMPTION & REFERRAL
-        ========================================= -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <!-- Stats Column -->
-            <div class="lg:col-span-1 flex flex-col gap-6">
-                <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/60 flex flex-col justify-between">
-                    <div class="flex items-center gap-3 mb-4">
-                        <div class="w-10 h-10 rounded-xl bg-slate-50 border border-slate-100 text-[#1A1C4B] flex items-center justify-center shadow-sm">
-                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                        </div>
-                        <span class="text-xs font-bold text-slate-500 uppercase tracking-widest">Total Orders</span>
-                    </div>
-                    <p class="text-4xl font-bold text-[#1A1C4B] tabular-nums tracking-tight">{{ $orders->count() }}</p>
-                </div>
+    <!-- Toast -->
+    <div id="toast" class="hidden fixed top-6 right-6 z-[95] max-w-sm items-center gap-3 px-4 py-3 rounded-md shadow-lg border bg-white dark:bg-slate-800">
+        <p id="toastMessage" class="text-sm font-medium"></p>
+    </div>
 
-                <div class="bg-gradient-to-br from-orange-50 to-white rounded-2xl p-6 shadow-sm border border-orange-100 flex flex-col justify-between relative overflow-hidden">
-                    <div class="absolute -right-8 -top-8 w-32 h-32 bg-orange-200/30 rounded-full blur-2xl"></div>
-                    <div class="relative z-10">
-                        <div class="flex items-center justify-between mb-4">
-                            <div class="flex items-center gap-3">
-                                <div class="w-10 h-10 rounded-xl bg-white border border-orange-100 shadow-sm text-[#f97316] flex items-center justify-center">
-                                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="7" /><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                </div>
-                                <span class="text-xs font-bold text-slate-600 uppercase tracking-widest">Loyalty Points</span>
-                            </div>
-                            @if($canRedeemPoints)
-                                <span class="text-[10px] bg-emerald-500 text-white px-2 py-1 rounded-md font-bold uppercase tracking-wider shadow-sm">Redeemable</span>
-                            @endif
-                        </div>
-                        <p class="text-4xl font-bold text-[#1A1C4B] tabular-nums tracking-tight">
-                            {{ number_format($loyaltyPoints) }} <span class="text-sm font-semibold text-slate-500">pts</span>
-                        </p>
-                        <p class="text-sm font-semibold text-emerald-600 mt-1.5 tabular-nums flex items-center gap-1.5">
-                            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12" stroke-linecap="round" stroke-linejoin="round" /></svg> 
-                            Value: KES {{ number_format($pointsWorthKsh, 2) }}
+    <main class="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
+
+        <!-- ================= HERO ================= -->
+        <header class="relative overflow-hidden rounded-2xl bg-[#1A1C4B] text-white">
+            <div class="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_88%_15%,rgba(249,115,22,0.28),transparent_45%)]"></div>
+            <div class="absolute left-0 top-0 h-full w-1 bg-[#f97316]"></div>
+
+            <div class="relative p-6 sm:p-8">
+                <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-6">
+                    <div>
+                        <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-orange-300">FreshMark customer</p>
+                        <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight mt-2">{{ $greeting }}, {{ $firstName }}</h1>
+                        <p class="text-sm text-slate-300 mt-2">
+                            {{ $activeOrders->count() }} active {{ \Illuminate\Support\Str::plural('order', $activeOrders->count()) }}
+                            <span class="mx-1.5 text-slate-500">&middot;</span>
+                            {{ number_format($loyaltyPoints) }} loyalty points
                         </p>
                     </div>
 
-                    <div class="mt-5 pt-5 border-t border-orange-100/60 relative z-10">
-                        @if($canRedeemPoints)
-                            <a href="/customer/orders/new?redeem=true" class="w-full text-sm font-bold bg-emerald-600 hover:bg-emerald-500 text-white py-3 rounded-xl transition-all shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2">
-                                Redeem on Next Order 
-                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                            </a>
-                        @else
-                            <p class="text-[11.5px] text-slate-600 bg-white/60 backdrop-blur-sm p-3 rounded-xl border border-orange-100 leading-relaxed font-medium">
-                                Reach <span class="font-bold text-[#1A1C4B]">KES 200</span> ({{ number_format($remainingPointsForReward) }} more pts) to unlock redemption.
-                            </p>
-                        @endif
-                    </div>
-                </div>
-            </div>
+                    <div class="flex flex-wrap items-center gap-2.5">
+                        {{-- Always visible: the primary action of the whole dashboard --}}
+                        <a href="/orders/new" id="tour-new-order"
+                            class="inline-flex items-center gap-2 bg-[#f97316] hover:bg-[#ea580c] text-white text-sm font-semibold px-5 py-3 rounded-lg shadow-lg shadow-orange-900/30 transition-colors">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                            New order
+                        </a>
 
-            <!-- Referral & Review Quick Action Column -->
-            <div class="lg:col-span-2 grid grid-cols-1 gap-6">
-                <div class="bg-[#1A1C4B] rounded-2xl p-6 sm:p-8 shadow-lg relative overflow-hidden flex flex-col justify-center border border-[#25286a]">
-                    <div class="absolute right-0 bottom-0 w-64 h-64 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none"></div>
-                    <div class="absolute -left-10 -top-10 w-40 h-40 bg-orange-500/20 rounded-full blur-3xl pointer-events-none"></div>
-                    
-                    <div class="relative z-10">
-                        <div class="flex items-center gap-2 mb-3.5 text-[#f97316]">
-                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l1.912 5.813a2 2 0 001.275 1.275L21 12l-5.813 1.912a2 2 0 00-1.275 1.275L12 21l-1.912-5.813a2 2 0 00-1.275-1.275L3 12l5.813-1.912a2 2 0 001.275-1.275L12 3z" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                            <h2 class="text-[11px] font-bold uppercase tracking-widest text-orange-400">Unlock Rewards</h2>
-                        </div>
-                        <h3 class="text-2xl sm:text-3xl font-bold text-white mb-3 tracking-tight">Share the FreshMark Experience</h3>
-                        <p class="text-slate-300 text-[13px] sm:text-sm mb-8 max-w-md font-medium leading-relaxed">
-                            Invite friends to use FreshMark. When they sign up and place their first order using your code, you'll instantly earn bonus loyalty points to use on your next wash.
-                        </p>
-                        
-                        <div class="flex flex-col sm:flex-row items-start sm:items-center gap-3">
-                            <div class="bg-white/10 backdrop-blur-md border border-white/20 rounded-xl px-5 py-3 flex items-center justify-center min-w-[200px]">
-                                <span class="text-lg font-bold tracking-[0.2em] font-mono text-white">{{ $customer->referral_code ?? '------' }}</span>
-                            </div>
-                            <button onclick="copyReferral('{{ $customer->referral_code }}')" id="referralBtn" class="bg-white hover:bg-slate-50 text-[#1A1C4B] font-bold py-3 px-8 rounded-xl text-sm transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5">
-                                Copy Invite Code
+                        <div id="tour-profile" class="flex items-center gap-2">
+                            <button type="button" onclick="openModal('settingsDrawer')" title="Profile settings" aria-label="Profile settings"
+                                class="p-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white transition-colors">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-7 8-7s8 3 8 7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                            </button>
+                            <button type="button" onclick="handleLogout()" title="Sign out" aria-label="Sign out"
+                                class="p-3 rounded-lg bg-white/10 hover:bg-red-500/80 border border-white/15 text-white transition-colors">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round" /></svg>
                             </button>
                         </div>
                     </div>
                 </div>
 
-                <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
-                    <div class="flex items-center gap-4">
-                        <div class="w-12 h-12 rounded-xl bg-amber-50 border border-amber-100 text-amber-500 flex items-center justify-center shrink-0 shadow-sm">
-                            <svg class="w-6 h-6 fill-amber-400" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                        </div>
-                        <div>
-                            <h3 class="text-base font-bold text-[#1A1C4B] tracking-tight">Rate Your Experience</h3>
-                            <p class="text-[13px] text-slate-500 font-medium mt-0.5">Share your feedback to help us improve.</p>
-                        </div>
+                @unless ($isVerified)
+                    <div class="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white/10 border border-white/15 px-4 py-3">
+                        <p class="text-sm text-orange-100">Verify your email to unlock online pickup requests.</p>
+                        <button type="button" onclick="openModal('verificationModal')" class="text-sm font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 text-left">Send verification link</button>
                     </div>
-                    <button onclick="openReviewModal(null, 'General Service')" class="w-full sm:w-auto bg-slate-900 hover:bg-slate-800 text-white font-bold py-3 px-6 rounded-xl text-sm transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2 shrink-0">
-                        Leave a Review 
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                    </button>
+                @endunless
+            </div>
+        </header>
+
+        <!-- ================= STATS (three different cards) ================= -->
+        <section id="tour-stats" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+
+            <!-- Active orders: light card, orange accent -->
+            <div class="{{ $card }} border-t-2 border-t-[#f97316] p-5">
+                <div class="flex items-start justify-between">
+                    <div>
+                        <p class="{{ $label }}">Active orders</p>
+                        <p class="text-4xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ $activeOrders->count() }}</p>
+                    </div>
+                    <span class="w-10 h-10 rounded-full bg-orange-50 dark:bg-orange-500/10 text-[#f97316] flex items-center justify-center">
+                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="4" width="12" height="17" rx="1.5" /><rect x="9" y="2.5" width="6" height="3" rx="1" /><path d="M9 11h6M9 15h6" stroke-linecap="round" /></svg>
+                    </span>
+                </div>
+                <p class="text-xs text-slate-500 mt-3">In progress right now</p>
+                @if ($activeOrders->count() > 0)
+                    <a href="#tour-active" class="inline-block mt-3 text-xs font-semibold text-[#f97316] hover:underline">Track them &darr;</a>
+                @endif
+            </div>
+
+            <!-- Total orders: tinted card with completion ring -->
+            <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/50 p-5">
+                <div class="flex items-center justify-between gap-4">
+                    <div>
+                        <p class="{{ $label }}">Total orders</p>
+                        <p class="text-4xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ $orders->count() }}</p>
+                        <p class="text-xs text-slate-500 mt-3">{{ $completedOrders->count() }} completed</p>
+                    </div>
+                    <div class="relative w-16 h-16 shrink-0" aria-label="{{ $completionPct }}% completed">
+                        <svg viewBox="0 0 44 44" class="w-16 h-16 -rotate-90">
+                            <circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" stroke-width="4" class="text-slate-200 dark:text-slate-700" />
+                            <circle cx="22" cy="22" r="18" fill="none" stroke="#f97316" stroke-width="4" stroke-linecap="round"
+                                stroke-dasharray="{{ round($completionPct * 1.131, 1) }} 113.1" />
+                        </svg>
+                        <span class="absolute inset-0 flex items-center justify-center text-xs font-semibold text-[#1A1C4B] dark:text-white tabular-nums">{{ $completionPct }}%</span>
+                    </div>
                 </div>
             </div>
-        </div>
 
-        <!-- =========================================
-             3. ACTIVE ORDERS LIST & APP-LIKE TRACKER
-        ========================================= -->
-        <div class="bg-white rounded-2xl shadow-sm border border-slate-200/60 overflow-hidden">
-            <div class="p-6 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                <h2 class="text-lg font-bold text-[#1A1C4B] tracking-tight flex items-center gap-2.5">
-                    <svg class="w-5 h-5 text-[#f97316]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                    Active Orders
-                </h2>
-                <span class="text-[11px] font-bold bg-white border border-slate-200 text-slate-600 px-3 py-1.5 rounded-lg uppercase tracking-widest shadow-sm">
-                    {{ $activeOrders->count() }} In Progress
-                </span>
+            <!-- Loyalty: solid brand card with progress -->
+            <div class="rounded-xl bg-[#1A1C4B] text-white p-5 relative overflow-hidden">
+                <div class="absolute -right-8 -top-8 w-28 h-28 rounded-full bg-[#f97316]/20 pointer-events-none"></div>
+                <div class="relative">
+                    <div class="flex items-center justify-between">
+                        <p class="text-[11px] font-semibold uppercase tracking-wider text-orange-300">Loyalty points</p>
+                        @if ($canRedeemPoints)
+                            <span class="text-[10px] font-semibold uppercase tracking-wider text-[#1A1C4B] bg-orange-300 px-2 py-0.5 rounded">Redeemable</span>
+                        @endif
+                    </div>
+                    <p class="text-4xl font-semibold tabular-nums mt-2">{{ number_format($loyaltyPoints) }}</p>
+                    <p class="text-xs text-slate-300 mt-1 tabular-nums">Worth KES {{ number_format($pointsWorthKsh, 2) }}</p>
+
+                    <div class="mt-4">
+                        <div class="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                            <div class="h-full rounded-full bg-[#f97316] transition-all duration-700" style="width: {{ $loyaltyPct }}%"></div>
+                        </div>
+                        <p class="text-xs text-slate-300 mt-2 leading-relaxed">
+                            @if ($canRedeemPoints && $isVerified)
+                                <a href="/orders/new?redeem=true" class="font-semibold text-orange-300 hover:text-orange-200">Redeem on your next order &rarr;</a>
+                            @elseif ($canRedeemPoints)
+                                Verify your email to redeem points.
+                            @else
+                                {{ number_format($remainingPointsForReward) }} more points to unlock redemption (KES 200).
+                            @endif
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= ACTIVE ORDERS ================= -->
+        <section id="tour-active" class="{{ $card }} overflow-hidden scroll-mt-28">
+            <div class="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Active orders</h2>
+                <span class="text-xs text-slate-500">{{ $activeOrders->count() }} in progress</span>
             </div>
 
-            @if($activeOrders->isEmpty())
-                <div class="text-center py-16 px-4">
-                    <div class="w-16 h-16 bg-slate-50 border border-slate-100 text-slate-300 rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-sm">
-                        <svg class="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18M16 10a4 4 0 01-8 0" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            @if ($activeOrders->isEmpty())
+                <div class="text-center py-14 px-4">
+                    <div class="w-14 h-14 mx-auto rounded-full bg-orange-50 dark:bg-orange-500/10 text-[#f97316] flex items-center justify-center">
+                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18" stroke-linecap="round" stroke-linejoin="round" /><path d="M16 10a4 4 0 01-8 0" stroke-linecap="round" stroke-linejoin="round" /></svg>
                     </div>
-                    <h3 class="text-base font-bold text-[#1A1C4B] mb-1.5">No active orders right now</h3>
-                    <p class="text-sm text-slate-500 font-medium mb-6">When you schedule or drop off laundry, you can track it live here.</p>
-                    <a href="/customer/orders/new" class="inline-flex items-center gap-2 bg-white border border-slate-200 hover:border-orange-200 hover:text-orange-600 text-slate-700 font-bold py-2.5 px-6 rounded-xl text-sm transition-all shadow-sm hover:shadow-md">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" /></svg> 
-                        Start a New Order
+                    <p class="text-sm font-semibold text-slate-800 dark:text-slate-200 mt-4">No active orders</p>
+                    <p class="text-sm text-slate-500 mt-1">When you schedule a pickup, you can follow it here step by step.</p>
+                    <a href="/orders/new" class="inline-flex items-center gap-2 mt-5 bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors">
+                        Start a new order
                     </a>
                 </div>
             @else
-                <div class="divide-y divide-slate-100">
-                    @foreach($activeOrders as $order)
-                        <div class="p-6 md:p-8 hover:bg-slate-50/30 transition-colors">
-                            <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
+                <div class="divide-y divide-slate-200 dark:divide-slate-700">
+                    @foreach ($activeOrders as $order)
+                        @php $current = min(4, $progressStep($order->status)); @endphp
+                        <article class="p-5 sm:p-6">
+                            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                                 <div>
-                                    <div class="flex items-center gap-3 mb-2">
-                                        <span class="text-xs font-bold text-slate-600 bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-md uppercase tracking-widest">
-                                            #{{ $order->order_number }}
-                                        </span>
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-sm font-semibold text-slate-900 dark:text-white">#{{ $order->order_number }}</span>
+                                        <span class="text-[10px] font-semibold uppercase tracking-wider border px-2 py-0.5 rounded {{ $statusBadge($order->status) }}">{{ str_replace('_', ' ', $order->status) }}</span>
                                     </div>
-                                    <p class="text-base font-bold text-[#1A1C4B]">{{ $order->items->count() }} Garments / Items</p>
-                                    <p class="text-[13px] text-slate-500 font-medium mt-1">Submitted on {{ date('d M Y', strtotime($order->created_at)) }}</p>
+                                    <p class="text-xs text-slate-500 mt-1.5">
+                                        {{ $order->item_count }} {{ \Illuminate\Support\Str::plural('item', $order->item_count) }}
+                                        <span class="mx-1">&middot;</span> Placed {{ date('d M Y', strtotime($order->created_at)) }}
+                                        <span class="mx-1">&middot;</span> {{ ($order->payment_status ?? '') === 'paid' ? 'Paid' : 'Payment pending' }}
+                                    </p>
                                 </div>
-                                <div class="text-left md:text-right">
-                                    <span class="text-[11px] font-bold text-[#f97316] uppercase tracking-widest block mb-1.5">{{ str_replace('_', ' ', $order->status) }}</span>
-                                    <p class="text-xl font-bold text-[#1A1C4B] tabular-nums tracking-tight">KES {{ number_format($order->total_amount) }}</p>
-                                </div>
+                                <p class="text-lg font-semibold text-[#1A1C4B] dark:text-white tabular-nums">KES {{ number_format($order->total_amount) }}</p>
                             </div>
 
-                            <!-- Premium App-Like Progress Tracker -->
-                            @php
-                                $currentProgress = getProgressStep($order->status);
-                                $progressPercent = min(100, ($currentProgress / 4) * 80);
-                            @endphp
-                            <div class="relative pt-2 pb-6">
-                                <div class="absolute top-5 left-[10%] right-[10%] h-1 bg-slate-100 rounded-full z-0"></div>
-                                <div class="absolute top-5 left-[10%] h-1 bg-[#f97316] rounded-full z-0 transition-all duration-700 ease-out" style="width: {{ $progressPercent }}%"></div>
+                            <!-- Progress -->
+                            <div class="relative mt-7 mb-1">
+                                <div class="absolute top-[11px] left-[10%] right-[10%] h-px bg-slate-200 dark:bg-slate-700"></div>
+                                <div class="absolute top-[11px] left-[10%] h-px bg-[#f97316] transition-all duration-500" style="width: {{ ($current / 4) * 80 }}%"></div>
 
-                                <div class="flex justify-between relative z-10 px-2 sm:px-8">
-                                    @foreach(['Received', 'Washing', 'Drying', 'Ready'] as $idx => $step)
+                                <div class="relative grid grid-cols-5">
+                                    @foreach ($steps as $i => $step)
                                         @php
-                                            $stepIndex = $step === 'Ready' ? 4 : $idx;
-                                            $isCompleted = $currentProgress > $stepIndex;
-                                            $isCurrent = $currentProgress === $stepIndex;
+                                            $done = $current > $i;
+                                            $now  = $current === $i;
                                         @endphp
-                                        <div class="flex flex-col items-center gap-3">
-                                            <div class="w-8 h-8 rounded-full flex items-center justify-center transition-all duration-500 shadow-sm
-                                                {{ $isCompleted ? 'bg-[#1A1C4B] text-white border-none' : 
-                                                   ($isCurrent ? 'bg-[#f97316] text-white ring-4 ring-orange-100 border-none' : 'bg-white border-2 border-slate-200 text-slate-300') }}"
-                                            >
-                                                @if($isCompleted)
-                                                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                                @elseif($isCurrent)
-                                                    <div class="w-2.5 h-2.5 bg-white rounded-full animate-pulse"></div>
-                                                @else
-                                                    <div class="w-2 h-2 bg-slate-200 rounded-full"></div>
+                                        <div class="flex flex-col items-center gap-2">
+                                            <div class="w-[22px] h-[22px] rounded-full flex items-center justify-center border
+                                                {{ $done ? 'bg-[#1A1C4B] border-[#1A1C4B] text-white dark:bg-[#f97316] dark:border-[#f97316]'
+                                                    : ($now ? 'bg-white border-[#f97316] dark:bg-slate-800' : 'bg-white border-slate-300 dark:bg-slate-800 dark:border-slate-600') }}">
+                                                @if ($done)
+                                                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                                                @elseif ($now)
+                                                    <span class="w-2 h-2 rounded-full bg-[#f97316] animate-pulse"></span>
                                                 @endif
                                             </div>
-                                            <span class="text-[11px] font-bold uppercase tracking-widest transition-colors {{ $isCurrent ? 'text-[#f97316]' : ($isCompleted ? 'text-[#1A1C4B]' : 'text-slate-400') }}">
-                                                {{ $step }}
-                                            </span>
+                                            <span class="text-[10px] sm:text-xs {{ $now ? 'font-semibold text-[#1A1C4B] dark:text-white' : ($done ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400') }}">{{ $step }}</span>
                                         </div>
                                     @endforeach
                                 </div>
                             </div>
 
-                            @if(str_contains(strtolower($order->status), 'ready') && !empty($order->tracking_barcode))
-                                <div class="mt-6 p-5 border border-emerald-200 bg-emerald-50/50 rounded-xl flex flex-col sm:flex-row items-center justify-between gap-5 shadow-inner">
-                                    <div class="flex items-center gap-3 text-emerald-800">
-                                        <div class="w-8 h-8 bg-emerald-100 rounded-full flex items-center justify-center shrink-0">
-                                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                        </div>
-                                        <div>
-                                            <p class="text-[13px] font-bold uppercase tracking-wider">Ready for Collection</p>
-                                            <p class="text-[11px] font-medium text-emerald-600/80 mt-0.5">Show barcode at counter</p>
-                                        </div>
+                            @if (str_contains(strtolower($order->status), 'ready') && ! empty($order->tracking_barcode))
+                                <div class="mt-6 border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 rounded-lg p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                                    <div>
+                                        <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Ready for collection</p>
+                                        <p class="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">Show this barcode at the counter.</p>
                                     </div>
-                                    <div class="bg-white p-3 rounded-lg border border-emerald-100/60 shadow-sm shrink-0 flex justify-center">
+                                    <div class="bg-white p-2.5 rounded border border-emerald-100 shrink-0">
                                         <svg class="barcode-svg"
                                             jsbarcode-value="{{ $order->tracking_barcode }}"
                                             jsbarcode-width="1.5"
@@ -319,316 +314,554 @@
                                     </div>
                                 </div>
                             @endif
-                        </div>
+                        </article>
                     @endforeach
                 </div>
             @endif
-        </div>
+        </section>
 
-        <!-- =========================================
-             4. PAST ORDERS HISTORY & REVIEWS
-        ========================================= -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            
-            <!-- Past Orders -->
-            @if($completedOrders->isNotEmpty())
-                <div class="bg-white rounded-2xl shadow-sm border border-slate-200/60 p-6 sm:p-8 space-y-5">
-                    <h2 class="text-base font-bold text-[#1A1C4B] tracking-tight border-b border-slate-100 pb-5">Order History</h2>
-                    <div class="space-y-3 max-h-72 overflow-y-auto custom-scrollbar pr-2">
-                        @foreach($completedOrders as $order)
-                            <div class="flex justify-between items-center p-4 rounded-xl bg-slate-50 border border-slate-100 hover:border-slate-300 hover:bg-white hover:shadow-sm transition-all group">
-                                <div>
-                                    <p class="font-bold text-[13px] text-[#1A1C4B]">#{{ $order->order_number }}</p>
-                                    <p class="text-[11px] font-medium text-slate-500 mt-1">{{ date('d M Y', strtotime($order->created_at)) }}</p>
-                                </div>
-                                <div class="flex items-center gap-4">
-                                    <div class="text-right">
-                                        <p class="font-bold text-[13px] text-[#1A1C4B] tabular-nums mb-1.5">KES {{ number_format($order->total_amount) }}</p>
-                                        <span class="text-[9px] font-bold text-emerald-700 bg-emerald-100 px-2.5 py-1 rounded-md uppercase tracking-widest">Delivered</span>
-                                    </div>
-                                    <button 
-                                        onclick="openReviewModal({{ $order->id }}, '{{ $order->order_number }}')"
-                                        class="w-8 h-8 flex items-center justify-center bg-white border border-slate-200 group-hover:border-[#1A1C4B] group-hover:text-[#1A1C4B] text-slate-400 rounded-lg transition-colors shadow-sm"
-                                        title="Rate Order"
-                                    >
-                                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                    </button>
-                                </div>
-                            </div>
-                        @endforeach
-                    </div>
+        <!-- ================= HISTORY & REVIEWS ================= -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            <!-- Order history -->
+            <div class="{{ $card }} overflow-hidden">
+                <div class="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700">
+                    <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Order history</h2>
                 </div>
-            @endif
 
-            <!-- Submitted Reviews History -->
-            <div class="bg-white rounded-2xl shadow-sm border border-slate-200/60 p-6 sm:p-8 space-y-5">
-                <h2 class="text-base font-bold text-[#1A1C4B] tracking-tight border-b border-slate-100 pb-5 flex items-center gap-2.5">
-                    <svg class="w-5 h-5 text-amber-400 fill-amber-400" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                    Your Reviews
-                </h2>
-                @if($reviews->isEmpty())
-                    <div class="text-center py-12 px-4 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
-                        <svg class="w-8 h-8 text-slate-300 mx-auto mb-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                        <p class="text-sm font-bold text-slate-700">No reviews yet</p>
-                        <p class="text-[12px] font-medium text-slate-500 mt-1">Share your thoughts on your next completed order.</p>
-                    </div>
+                @if ($completedOrders->isEmpty())
+                    <p class="text-sm text-slate-500 text-center py-12 px-4">Completed orders will appear here.</p>
                 @else
-                    <div class="space-y-4 max-h-72 overflow-y-auto custom-scrollbar pr-2">
-                        @foreach($reviews as $rev)
-                            <div class="p-4 bg-white border border-slate-100 shadow-sm rounded-xl space-y-2.5">
-                                <div class="flex justify-between items-start">
-                                    <div class="flex items-center gap-1.5 bg-amber-50 px-2.5 py-1 rounded-md border border-amber-100/50">
-                                        <svg class="w-3.5 h-3.5 text-amber-500 fill-amber-500" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                        <span class="text-[11px] font-bold text-amber-700">{{ $rev->rating }}.0</span>
+                    <ul class="divide-y divide-slate-100 dark:divide-slate-700 max-h-80 overflow-y-auto">
+                        @foreach ($completedOrders as $order)
+                            <li class="px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+                                <div class="flex items-center gap-3 min-w-0">
+                                    <span class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                                    </span>
+                                    <div class="min-w-0">
+                                        <p class="text-sm font-medium text-slate-900 dark:text-white">#{{ $order->order_number }}</p>
+                                        <p class="text-xs text-slate-500 mt-0.5">{{ date('d M Y', strtotime($order->created_at)) }} &middot; KES {{ number_format($order->total_amount) }}</p>
                                     </div>
-                                    <span class="text-[10px] font-bold text-slate-400 tracking-wider uppercase">{{ date('d M Y', strtotime($rev->created_at)) }}</span>
                                 </div>
-                                @if($rev->order_number)
-                                    <p class="text-[11px] font-bold text-[#f97316] uppercase tracking-wider">Order #{{ $rev->order_number }}</p>
+                                @if (in_array($order->id, $reviewedOrderIds))
+                                    <span class="text-xs text-slate-400">Reviewed</span>
+                                @else
+                                    <button type="button"
+                                        data-order-id="{{ $order->id }}"
+                                        data-order-number="{{ $order->order_number }}"
+                                        onclick="openReviewModal(this.dataset.orderId, this.dataset.orderNumber)"
+                                        class="text-xs font-semibold text-[#f97316] border border-orange-200 dark:border-orange-500/30 px-3 py-1.5 rounded-md hover:bg-orange-50 dark:hover:bg-orange-500/10 transition-colors">
+                                        Rate
+                                    </button>
                                 @endif
-                                <p class="text-[13px] font-medium text-slate-600 leading-relaxed">
-                                    {{ $rev->comment ?: 'No comment provided.' }}
-                                </p>
-                            </div>
+                            </li>
                         @endforeach
-                    </div>
+                    </ul>
                 @endif
             </div>
-        </div>
-    </main>
 
-    <!-- =========================================
-         MODALS & OVERLAYS
-    ========================================= -->
+            <!-- Reviews -->
+            <div class="{{ $card }} overflow-hidden">
+                <div class="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                    <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Your reviews</h2>
+                    <button type="button" onclick="openReviewModal('', '')" class="text-xs font-semibold text-[#f97316] hover:underline">Write a review</button>
+                </div>
 
-    <!-- Review Modal -->
-    <div id="reviewModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-md p-4 transition-opacity">
-        <div class="bg-white rounded-3xl max-w-md w-full p-8 shadow-2xl border border-slate-200 space-y-6">
-            <div class="flex justify-between items-center">
-                <h3 id="reviewTitle" class="text-lg font-bold text-[#1A1C4B] tracking-tight">Rate Our Service</h3>
-                <button onclick="closeReviewModal()" class="w-8 h-8 bg-slate-50 hover:bg-slate-100 flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 transition-colors">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                @if ($reviews->isEmpty())
+                    <p class="text-sm text-slate-500 text-center py-12 px-4">You haven't left a review yet.</p>
+                @else
+                    <ul class="divide-y divide-slate-100 dark:divide-slate-700 max-h-80 overflow-y-auto">
+                        @foreach ($reviews as $rev)
+                            <li class="px-5 sm:px-6 py-4">
+                                <div class="flex items-center justify-between">
+                                    <div class="flex items-center gap-0.5 text-[#f97316]" aria-label="{{ $rev->rating }} out of 5">
+                                        @for ($i = 1; $i <= 5; $i++)
+                                            <svg class="w-3.5 h-3.5 fill-current {{ $i <= $rev->rating ? '' : 'text-slate-200 dark:text-slate-600' }}" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+                                        @endfor
+                                    </div>
+                                    <span class="text-xs text-slate-400">{{ date('d M Y', strtotime($rev->created_at)) }}</span>
+                                </div>
+                                @if ($rev->order_number)
+                                    <p class="text-xs text-slate-500 mt-1.5">Order #{{ $rev->order_number }}</p>
+                                @endif
+                                <p class="text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">{{ $rev->comment ?: 'No comment provided.' }}</p>
+                            </li>
+                        @endforeach
+                    </ul>
+                @endif
+            </div>
+        </section>
+
+        <!-- ================= TIPS ================= -->
+        <section id="tour-tips" class="{{ $card }} overflow-hidden scroll-mt-28">
+            <div class="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Tips &amp; how it works</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Everything you need to get the most out of your dashboard.</p>
+                </div>
+                <button type="button" id="replayTourBtn" class="inline-flex items-center gap-1.5 self-start sm:self-auto text-xs font-semibold text-[#1A1C4B] dark:text-white border border-slate-200 dark:border-slate-600 hover:border-[#f97316] hover:text-[#f97316] dark:hover:text-[#f97316] px-3 py-1.5 rounded-md transition-colors">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3" stroke-linejoin="round" /></svg>
+                    Replay the tour
                 </button>
             </div>
-            <form id="reviewForm" class="space-y-5">
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-px bg-slate-100 dark:bg-slate-700/60">
+                @foreach ($tips as $n => $tip)
+                    <div class="bg-white dark:bg-slate-800 p-5 sm:p-6 flex gap-4">
+                        <span class="w-9 h-9 rounded-lg bg-orange-50 dark:bg-orange-500/10 text-[#f97316] flex items-center justify-center shrink-0">
+                            <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{!! $tip['icon'] !!}</svg>
+                        </span>
+                        <div>
+                            <h3 class="text-sm font-semibold text-slate-900 dark:text-white"><span class="text-[#f97316] tabular-nums mr-1.5">{{ $n + 1 }}.</span>{{ $tip['title'] }}</h3>
+                            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">{{ $tip['text'] }}</p>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </section>
+
+        <!-- ================= REFERRAL ================= -->
+        <section id="tour-referral" class="rounded-xl border border-orange-200 dark:border-orange-500/30 bg-orange-50/70 dark:bg-orange-500/10 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+            <div class="max-w-lg">
+                <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Invite friends, earn points</h2>
+                <p class="text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                    Share your code. When a friend signs up with it, you earn bonus loyalty points for your next wash.
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+                <span id="referralCode" class="font-mono text-sm tracking-[0.2em] font-semibold text-[#1A1C4B] dark:text-white border border-orange-200 dark:border-orange-500/30 bg-white dark:bg-slate-900 px-4 py-2.5 rounded-lg">{{ $customer->referral_code ?? '------' }}</span>
+                <button type="button" id="referralBtn" onclick="copyReferral()" class="text-sm font-semibold bg-[#1A1C4B] hover:bg-[#25286a] text-white px-4 py-2.5 rounded-lg transition-colors">Copy</button>
+                <a href="{{ $shareUrl }}" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold bg-[#f97316] hover:bg-[#ea580c] text-white px-4 py-2.5 rounded-lg transition-colors">Share on WhatsApp</a>
+            </div>
+        </section>
+    </main>
+
+    <!-- ================= FIRST-LOGIN TOUR ================= -->
+    <div id="tourOverlay" class="hidden fixed inset-0 z-[90]" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+        <div id="tourHighlight" class="absolute rounded-xl pointer-events-none transition-all duration-300 ease-out" style="box-shadow: 0 0 0 9999px rgba(15, 17, 50, 0.72);"></div>
+
+        <div id="tourPopover" class="absolute bg-white dark:bg-slate-800 rounded-xl shadow-2xl border border-slate-200 dark:border-slate-700 p-5" style="width: min(360px, calc(100vw - 24px));">
+            <div class="flex items-center justify-between mb-2">
+                <span id="tourCounter" class="text-[11px] font-semibold uppercase tracking-wider text-[#f97316]"></span>
+                <button type="button" id="tourSkip" class="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">Skip tour</button>
+            </div>
+            <h3 id="tourTitle" class="text-base font-semibold text-[#1A1C4B] dark:text-white"></h3>
+            <p id="tourBody" class="text-sm text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed"></p>
+
+            <div class="mt-5 flex items-center justify-between gap-3">
+                <div id="tourDots" class="flex items-center gap-1.5"></div>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="tourBack" class="text-sm font-medium text-slate-600 dark:text-slate-300 px-3 py-2 rounded-md hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">Back</button>
+                    <button type="button" id="tourNext" class="text-sm font-semibold bg-[#f97316] hover:bg-[#ea580c] text-white px-4 py-2 rounded-md transition-colors">Next</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= MODALS ================= -->
+
+    <!-- Review -->
+    <div id="reviewModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-slate-900/50 p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl w-full max-w-md">
+            <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <h3 id="reviewTitle" class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Rate our service</h3>
+                <button type="button" onclick="closeModal('reviewModal')" aria-label="Close" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                </button>
+            </div>
+            <form id="reviewForm" class="p-6 space-y-5">
                 @csrf
                 <input type="hidden" id="reviewOrderId" name="order_id" value="">
                 <div>
-                    <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-2.5">Star Rating (1 - 5)</label>
-                    <select name="rating" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900">
-                        <option value="5">★★★★★ (5 Stars - Excellent)</option>
-                        <option value="4">★★★★☆ (4 Stars - Good)</option>
-                        <option value="3">★★★☆☆ (3 Stars - Average)</option>
-                        <option value="2">★★☆☆☆ (2 Stars - Poor)</option>
-                        <option value="1">★☆☆☆☆ (1 Star - Terrible)</option>
+                    <label class="{{ $label }} block mb-2">Rating</label>
+                    <select name="rating" class="{{ $field }}">
+                        <option value="5">5 – Excellent</option>
+                        <option value="4">4 – Good</option>
+                        <option value="3">3 – Average</option>
+                        <option value="2">2 – Poor</option>
+                        <option value="1">1 – Very poor</option>
                     </select>
                 </div>
                 <div>
-                    <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-2.5">Comment (Optional)</label>
-                    <textarea name="comment" rows="4" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 placeholder:text-slate-400" placeholder="How was our service? Let us know what you loved or how we can improve."></textarea>
+                    <label class="{{ $label }} block mb-2">Comment <span class="normal-case font-normal">(optional)</span></label>
+                    <textarea name="comment" rows="4" maxlength="1000" class="{{ $field }} resize-none" placeholder="Tell us what went well or what we can improve."></textarea>
                 </div>
-                <div class="flex gap-3 pt-3">
-                    <button type="button" onclick="closeReviewModal()" class="flex-1 py-3.5 border border-slate-200 rounded-xl text-[13px] font-bold text-slate-600 hover:bg-slate-50 transition-colors">Cancel</button>
-                    <button type="submit" id="reviewSubmitBtn" class="flex-1 py-3.5 bg-slate-900 text-white rounded-xl text-[13px] font-bold hover:bg-slate-800 shadow-md flex items-center justify-center gap-2 transition-all">Submit Review</button>
+                <div class="flex gap-3 pt-1">
+                    <button type="button" onclick="closeModal('reviewModal')" class="flex-1 border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-sm font-medium py-2.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Cancel</button>
+                    <button type="submit" id="reviewSubmitBtn" class="flex-1 bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium py-2.5 rounded-md transition-colors disabled:opacity-60">Submit review</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <!-- Verification Modal -->
-    <div id="verificationModal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-md p-4 transition-opacity">
-        <div class="bg-white rounded-3xl max-w-sm w-full p-8 shadow-2xl border border-slate-200 text-center relative overflow-hidden">
-            <div class="absolute top-0 left-0 w-full h-1.5 bg-amber-400"></div>
-            <div class="w-16 h-16 bg-amber-50 text-amber-500 border-4 border-white shadow-sm rounded-full flex items-center justify-center mx-auto mb-5 -mt-2">
-                <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            </div>
-            <h2 class="text-xl font-bold text-[#1A1C4B] mb-2 tracking-tight">Verify Your Email</h2>
-            <p class="text-[13px] text-slate-500 mb-8 font-medium leading-relaxed">
-                Your account is active, but please verify your email (<strong class="text-slate-800">{{ $customer->email }}</strong>) to unlock online scheduling.
+    <!-- Verification -->
+    <div id="verificationModal" class="hidden fixed inset-0 z-50 items-center justify-center bg-slate-900/50 p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl w-full max-w-sm p-6 text-center">
+            <h3 class="text-base font-semibold text-[#1A1C4B] dark:text-white">Verify your email</h3>
+            <p class="text-sm text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
+                We'll send a verification link to <strong class="text-slate-800 dark:text-slate-200">{{ $customer->email }}</strong>. Verifying unlocks online pickup requests.
             </p>
-            <div class="space-y-3">
-                <button type="button" onclick="resendVerification()" id="resendBtn" class="w-full bg-[#1A1C4B] hover:bg-[#25286a] text-white font-bold py-3.5 rounded-xl text-xs uppercase tracking-widest transition-all shadow-md hover:shadow-lg">
-                    Resend Verification Link
-                </button>
-                <button type="button" onclick="document.getElementById('verificationModal').classList.add('hidden')" class="w-full bg-white hover:bg-slate-50 text-slate-600 font-bold py-3.5 rounded-xl text-xs uppercase tracking-widest transition-colors">
-                    Close
-                </button>
+            <div class="mt-6 space-y-2">
+                <button type="button" onclick="resendVerification()" id="resendBtn" class="w-full bg-[#f97316] hover:bg-[#ea580c] text-white text-sm font-semibold py-2.5 rounded-md transition-colors disabled:opacity-60">Send verification link</button>
+                <button type="button" onclick="closeModal('verificationModal')" class="w-full text-sm font-medium text-slate-600 dark:text-slate-300 py-2.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Close</button>
             </div>
         </div>
     </div>
 
-    <!-- Settings Drawer -->
-    <div id="settingsDrawer" class="hidden fixed inset-0 z-[70] flex justify-end bg-slate-900/40 backdrop-blur-sm transition-opacity">
-        <div class="bg-white w-full max-w-md h-full shadow-2xl border-l border-slate-200 flex flex-col transform transition-transform">
-            <div class="p-6 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
-                <h2 class="text-base font-bold text-[#1A1C4B] tracking-tight">Profile Settings</h2>
-                <button onclick="document.getElementById('settingsDrawer').classList.add('hidden')" class="w-8 h-8 bg-white border border-slate-200 rounded-full flex items-center justify-center text-slate-400 hover:text-slate-700 hover:border-slate-300 shadow-sm transition-colors">
-                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
+    <!-- Settings drawer -->
+    <div id="settingsDrawer" class="hidden fixed inset-0 z-[70] justify-end bg-slate-900/50">
+        <div class="bg-white dark:bg-slate-800 w-full max-w-md h-full border-l border-slate-200 dark:border-slate-700 shadow-xl flex flex-col">
+            <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Profile settings</h2>
+                <button type="button" onclick="closeModal('settingsDrawer')" aria-label="Close" class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200">
+                    <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
                 </button>
             </div>
-            
-            <div class="flex-1 overflow-y-auto p-6 sm:p-8 space-y-8 custom-scrollbar">
-                <form id="profileForm" class="space-y-5">
-                    @csrf
-                    <div>
-                        <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-2">Full Name</label>
-                        <input type="text" name="name" required value="{{ $customer->name }}" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 shadow-sm" />
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-2">Phone Number</label>
-                        <input type="tel" name="phone" required value="{{ $customer->phone }}" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 shadow-sm" />
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-2">Email Address</label>
-                        <input type="email" name="email" value="{{ $customer->email }}" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 shadow-sm" />
-                    </div>
 
-                    <div class="pt-6 border-t border-slate-100">
-                        <h3 class="text-sm font-bold text-[#1A1C4B] mb-4">Change Password</h3>
-                        <div class="space-y-4">
-                            <input type="password" name="current_password" placeholder="Current Password" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 shadow-sm" />
-                            <input type="password" name="new_password" placeholder="New Password" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 shadow-sm" />
-                            <input type="password" name="new_password_confirmation" placeholder="Confirm New Password" class="w-full border border-slate-200 bg-white rounded-xl p-3 text-sm font-medium outline-none focus:ring-2 focus:ring-[#f97316]/20 focus:border-[#f97316] transition-all text-slate-900 shadow-sm" />
-                        </div>
-                    </div>
+            <form id="profileForm" class="flex-1 overflow-y-auto p-6 space-y-5">
+                @csrf
+                <div>
+                    <label class="{{ $label }} block mb-2">Full name</label>
+                    <input type="text" name="name" required maxlength="100" value="{{ $customer->name }}" class="{{ $field }}" />
+                </div>
+                <div>
+                    <label class="{{ $label }} block mb-2">Phone number</label>
+                    <input type="tel" name="phone" required maxlength="20" value="{{ $customer->phone }}" class="{{ $field }}" />
+                </div>
+                <div>
+                    <label class="{{ $label }} block mb-2">Email address</label>
+                    <input type="email" name="email" maxlength="255" value="{{ $customer->email }}" class="{{ $field }}" />
+                    <p class="text-xs text-slate-500 mt-1.5">Changing your email means you'll need to verify it again.</p>
+                </div>
 
-                    <div class="pt-4">
-                        <button type="submit" id="profileSubmitBtn" class="w-full bg-[#1A1C4B] hover:bg-[#25286a] text-white font-bold py-3.5 rounded-xl text-[13px] uppercase tracking-widest shadow-md transition-all">
-                            Save Settings
-                        </button>
+                <div class="pt-5 border-t border-slate-100 dark:border-slate-700">
+                    <h3 class="text-sm font-semibold text-slate-900 dark:text-white mb-1">Change password</h3>
+                    <p class="text-xs text-slate-500 mb-4">Leave these blank to keep your current password.</p>
+                    <div class="space-y-3">
+                        <input type="password" name="current_password" autocomplete="current-password" placeholder="Current password" class="{{ $field }}" />
+                        <input type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="New password (min. 8 characters)" class="{{ $field }}" />
+                        <input type="password" name="new_password_confirmation" autocomplete="new-password" placeholder="Confirm new password" class="{{ $field }}" />
                     </div>
-                </form>
-            </div>
+                </div>
+
+                <p id="profileError" class="hidden text-sm text-red-600 dark:text-red-400"></p>
+
+                <button type="submit" id="profileSubmitBtn" class="w-full bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium py-2.5 rounded-md transition-colors disabled:opacity-60">Save changes</button>
+            </form>
         </div>
     </div>
 </div>
 
 <script>
-    // Initialize Barcodes
-    document.addEventListener("DOMContentLoaded", function() {
-        if(typeof JsBarcode !== 'undefined') {
-            JsBarcode(".barcode-svg").init();
+    // ---------- Helpers ----------
+    const csrf = () =>
+        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content')
+        || document.querySelector('input[name="_token"]')?.value
+        || '';
+
+    function firstError(data, fallback) {
+        if (data && data.errors) {
+            const first = Object.values(data.errors).flat()[0];
+            if (first) return first;
+        }
+        return (data && data.message) || fallback;
+    }
+
+    async function api(path, method, body) {
+        const headers = {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': csrf()
+        };
+        if (body) headers['Content-Type'] = 'application/json';
+
+        const res = await fetch(path, {
+            method: method || 'GET',
+            headers: headers,
+            credentials: 'same-origin',
+            body: body ? JSON.stringify(body) : null
+        });
+
+        let data = {};
+        try { data = await res.json(); } catch (_) { /* non-JSON response */ }
+
+        if (res.status === 401) {
+            window.location.href = '/login';
+            throw new Error('Please sign in again.');
+        }
+        if (!res.ok) {
+            const message = res.status === 419
+                ? 'Your session expired. Please refresh the page and try again.'
+                : firstError(data, 'Something went wrong (' + res.status + ').');
+            throw new Error(message);
+        }
+        return data;
+    }
+
+    let toastTimer = null;
+    function showToast(message, isError) {
+        const toast = document.getElementById('toast');
+        toast.className = 'flex fixed top-6 right-6 z-[95] max-w-sm items-center gap-3 px-4 py-3 rounded-md shadow-lg border bg-white dark:bg-slate-800 '
+            + (isError ? 'border-red-200 text-red-700 dark:text-red-400' : 'border-emerald-200 text-emerald-700 dark:text-emerald-400');
+        document.getElementById('toastMessage').textContent = message;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toast.className = 'hidden'; }, 4500);
+    }
+
+    function openModal(id) {
+        const el = document.getElementById(id);
+        el.classList.remove('hidden');
+        el.classList.add('flex');
+    }
+    function closeModal(id) {
+        const el = document.getElementById(id);
+        el.classList.add('hidden');
+        el.classList.remove('flex');
+    }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') ['reviewModal', 'verificationModal', 'settingsDrawer'].forEach(closeModal);
+    });
+
+    // ---------- Barcodes ----------
+    document.addEventListener('DOMContentLoaded', function () {
+        if (typeof JsBarcode !== 'undefined') {
+            try { JsBarcode('.barcode-svg').init(); } catch (_) { /* no barcodes on page */ }
         }
     });
 
-    // Copy Referral
-    function copyReferral(code) {
-        navigator.clipboard.writeText(code);
+    // ---------- Referral ----------
+    async function copyReferral() {
+        const code = document.getElementById('referralCode').textContent.trim();
         const btn = document.getElementById('referralBtn');
-        btn.innerText = 'Code Copied!';
-        setTimeout(() => btn.innerText = 'Copy Invite Code', 2000);
+        try {
+            await navigator.clipboard.writeText(code);
+            btn.textContent = 'Copied';
+        } catch (_) {
+            btn.textContent = 'Press Ctrl+C';
+            const range = document.createRange();
+            range.selectNodeContents(document.getElementById('referralCode'));
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+        }
+        setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
     }
 
-    // Review Modal Functions
+    // ---------- Reviews ----------
     function openReviewModal(orderId, orderNumber) {
         document.getElementById('reviewOrderId').value = orderId || '';
-        document.getElementById('reviewTitle').innerText = orderId ? `Review Order #${orderNumber}` : 'Rate Our Service';
-        document.getElementById('reviewModal').classList.remove('hidden');
-    }
-    
-    function closeReviewModal() {
-        document.getElementById('reviewModal').classList.add('hidden');
-        document.getElementById('reviewForm').reset();
+        document.getElementById('reviewTitle').textContent = orderId ? 'Review order #' + orderNumber : 'Rate our service';
+        openModal('reviewModal');
     }
 
-    document.getElementById('reviewForm').addEventListener('submit', async function(e) {
+    document.getElementById('reviewForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const btn = document.getElementById('reviewSubmitBtn');
-        btn.disabled = true;
-        btn.innerText = 'Submitting...';
+        const fd = new FormData(this);
 
-        const formData = new FormData(this);
-        const data = Object.fromEntries(formData.entries());
+        btn.disabled = true;
+        btn.textContent = 'Submitting...';
 
         try {
-            const res = await fetch('/api/customer/reviews', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': data._token
-                },
-                body: JSON.stringify(data)
+            await api('/api/customer/reviews', 'POST', {
+                order_id: fd.get('order_id') ? Number(fd.get('order_id')) : null,
+                rating: Number(fd.get('rating')),
+                comment: fd.get('comment') || null
             });
-            if(res.ok) window.location.reload();
-            else alert('Failed to submit review.');
-        } catch(err) {
-            alert('An error occurred.');
-        } finally {
+            showToast('Thank you for your review!');
+            setTimeout(() => window.location.reload(), 700);
+        } catch (err) {
+            showToast(err.message, true);
             btn.disabled = false;
-            btn.innerText = 'Submit Review';
+            btn.textContent = 'Submit review';
         }
     });
 
-    // Settings Profile Update
-    document.getElementById('profileForm').addEventListener('submit', async function(e) {
+    // ---------- Profile ----------
+    document.getElementById('profileForm').addEventListener('submit', async function (e) {
         e.preventDefault();
         const btn = document.getElementById('profileSubmitBtn');
-        btn.disabled = true;
-        btn.innerText = 'Saving...';
+        const errorEl = document.getElementById('profileError');
+        const fd = new FormData(this);
+        errorEl.classList.add('hidden');
 
-        const formData = new FormData(this);
-        const data = Object.fromEntries(formData.entries());
+        const newPassword = fd.get('new_password') || '';
+        if (newPassword && newPassword !== fd.get('new_password_confirmation')) {
+            errorEl.textContent = 'The new passwords do not match.';
+            errorEl.classList.remove('hidden');
+            return;
+        }
+        if (newPassword && !fd.get('current_password')) {
+            errorEl.textContent = 'Enter your current password to set a new one.';
+            errorEl.classList.remove('hidden');
+            return;
+        }
+
+        const payload = {
+            name: (fd.get('name') || '').trim(),
+            phone: (fd.get('phone') || '').trim(),
+            email: (fd.get('email') || '').trim() || null
+        };
+        if (newPassword) {
+            payload.current_password = fd.get('current_password');
+            payload.password = newPassword;
+        }
+
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
 
         try {
-            const res = await fetch('/api/customer/profile', {
-                method: 'PUT',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json',
-                    'X-CSRF-TOKEN': data._token
-                },
-                body: JSON.stringify(data)
-            });
-            const result = await res.json();
-            if(res.ok) {
-                alert('Profile updated successfully.');
-                window.location.reload();
-            } else {
-                alert(result.message || 'Update failed.');
-            }
-        } catch(err) {
-            alert('An error occurred.');
-        } finally {
+            await api('/api/customer/profile', 'PUT', payload);
+            showToast('Profile updated.');
+            setTimeout(() => window.location.reload(), 700);
+        } catch (err) {
+            errorEl.textContent = err.message;
+            errorEl.classList.remove('hidden');
             btn.disabled = false;
-            btn.innerText = 'Save Settings';
+            btn.textContent = 'Save changes';
         }
     });
 
-    // Verification Resend
+    // ---------- Email verification ----------
     async function resendVerification() {
         const btn = document.getElementById('resendBtn');
         btn.disabled = true;
-        btn.innerText = 'Generating Link...';
-        
+        btn.textContent = 'Sending...';
         try {
-            const res = await fetch('/api/customer/email/resend', {
-                method: 'POST',
-                headers: { 'Accept': 'application/json', 'X-CSRF-TOKEN': document.querySelector('input[name="_token"]').value }
-            });
-            alert('Verification link sent to your email.');
-        } catch (e) {
-            alert('Failed to send verification email.');
+            const data = await api('/api/customer/email/resend', 'POST');
+            showToast(data.message || 'Verification link sent. Check your inbox.');
+            closeModal('verificationModal');
+        } catch (err) {
+            showToast(err.message, true);
         } finally {
             btn.disabled = false;
-            btn.innerText = 'Resend Verification Link';
+            btn.textContent = 'Send verification link';
         }
     }
 
-    // Logout
+    // ---------- Logout ----------
     async function handleLogout() {
         try {
-            await fetch('/api/customer/logout', { 
+            await fetch('/api/customer/logout', {
                 method: 'POST',
-                headers: { 'X-CSRF-TOKEN': document.querySelector('input[name="_token"]').value }
+                headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': csrf() },
+                credentials: 'same-origin'
             });
-            localStorage.clear();
-            window.location.href = '/login';
-        } catch(e) {
-            localStorage.clear();
-            window.location.href = '/login';
-        }
+        } catch (_) { /* leave anyway */ }
+        try { localStorage.removeItem('auth_token'); localStorage.removeItem('customer_data'); } catch (_) {}
+        window.location.href = '/login';
     }
+
+    // ---------- First-login tour ----------
+    (function () {
+        const CUSTOMER_ID = @json($customer->id);
+        const FIRST_NAME  = @json($firstName);
+        const TOUR_KEY    = 'freshmark_tour_done_' + CUSTOMER_ID;
+
+        const steps = [
+            { target: null,                title: 'Welcome to FreshMark, ' + FIRST_NAME + '!', body: 'Take a quick 30-second tour of your dashboard. You can skip it any time and replay it later from the Tips section.' },
+            { target: '#tour-new-order',   title: 'Start a new order',        body: 'This is where every order begins. Pick your garments, choose a pickup time and address, and we will come to you.' },
+            { target: '#tour-stats',       title: 'Your numbers at a glance', body: 'See your active orders, how many you have completed, and your loyalty points with progress towards your next reward.' },
+            { target: '#tour-active',      title: 'Track every order',        body: 'Each active order shows its stage: Received, Washing, Drying, Ironing and Ready. A barcode appears here when it is ready to collect.' },
+            { target: '#tour-referral',    title: 'Share and earn',           body: 'Send your referral code to friends. When they sign up with it, you earn bonus loyalty points.' },
+            { target: '#tour-tips',        title: 'Tips are always here',     body: 'Not sure how something works? This section explains it, and you can replay this tour whenever you like.' },
+            { target: '#tour-profile',     title: 'Profile and sign out',     body: 'Update your phone, email or password with the person icon, and sign out safely with the arrow icon. That is it, enjoy!' }
+        ];
+
+        const $ = (id) => document.getElementById(id);
+        const overlay = $('tourOverlay'), hl = $('tourHighlight'), pop = $('tourPopover');
+        let idx = 0, running = false;
+
+        function markDone() { try { localStorage.setItem(TOUR_KEY, '1'); } catch (_) { /* storage blocked */ } }
+
+        function renderDots() {
+            $('tourDots').innerHTML = steps.map((_, i) =>
+                '<span class="h-1.5 rounded-full transition-all ' + (i === idx ? 'w-4 bg-[#f97316]' : 'w-1.5 bg-slate-300 dark:bg-slate-600') + '"></span>'
+            ).join('');
+        }
+
+        function place() {
+            if (!running) return;
+            const step = steps[idx];
+            const vw = window.innerWidth, vh = window.innerHeight;
+            const popW = pop.offsetWidth, popH = pop.offsetHeight;
+
+            const el = step.target ? document.querySelector(step.target) : null;
+            if (!el) {
+                // Welcome step (or a missing target): dim everything and centre the card
+                hl.style.left = (vw / 2) + 'px'; hl.style.top = (vh / 2) + 'px';
+                hl.style.width = '0px'; hl.style.height = '0px';
+                pop.style.left = Math.max(12, (vw - popW) / 2) + 'px';
+                pop.style.top = Math.max(12, (vh - popH) / 2) + 'px';
+                return;
+            }
+
+            const r = el.getBoundingClientRect();
+            const pad = 8;
+            hl.style.left = (r.left - pad) + 'px';
+            hl.style.top = (r.top - pad) + 'px';
+            hl.style.width = (r.width + pad * 2) + 'px';
+            hl.style.height = (r.height + pad * 2) + 'px';
+
+            let top;
+            if (r.bottom + pad + 14 + popH <= vh - 12) top = r.bottom + pad + 14;           // below the target
+            else if (r.top - pad - 14 - popH >= 12) top = r.top - pad - 14 - popH;          // above it
+            else top = Math.max(12, (vh - popH) / 2);                                       // no room: centre
+            pop.style.top = top + 'px';
+            pop.style.left = Math.min(Math.max(12, r.left), Math.max(12, vw - popW - 12)) + 'px';
+        }
+
+        function show() {
+            const step = steps[idx];
+            $('tourCounter').textContent = 'Step ' + (idx + 1) + ' of ' + steps.length;
+            $('tourTitle').textContent = step.title;
+            $('tourBody').textContent = step.body;
+            $('tourBack').classList.toggle('invisible', idx === 0);
+            $('tourNext').textContent = idx === steps.length - 1 ? 'Got it' : (idx === 0 ? 'Start tour' : 'Next');
+            renderDots();
+
+            const el = step.target ? document.querySelector(step.target) : null;
+            if (el) el.scrollIntoView({ block: 'center' });
+            requestAnimationFrame(() => requestAnimationFrame(place));
+            $('tourNext').focus({ preventScroll: true });
+        }
+
+        function end() {
+            running = false;
+            overlay.classList.add('hidden');
+            markDone();
+            window.scrollTo({ top: 0 });
+        }
+
+        function start() {
+            idx = 0;
+            running = true;
+            overlay.classList.remove('hidden');
+            show();
+        }
+
+        $('tourNext').addEventListener('click', () => { if (idx >= steps.length - 1) end(); else { idx++; show(); } });
+        $('tourBack').addEventListener('click', () => { if (idx > 0) { idx--; show(); } });
+        $('tourSkip').addEventListener('click', end);
+        $('replayTourBtn').addEventListener('click', start);
+
+        window.addEventListener('resize', place);
+        window.addEventListener('scroll', place, { passive: true });
+        document.addEventListener('keydown', (e) => {
+            if (!running) return;
+            if (e.key === 'Escape') end();
+            if (e.key === 'ArrowRight') $('tourNext').click();
+            if (e.key === 'ArrowLeft') $('tourBack').click();
+        });
+
+        // Auto-start once, the first time this customer opens the dashboard in this browser
+        window.addEventListener('load', () => {
+            let seen = true;
+            try { seen = !!localStorage.getItem(TOUR_KEY); } catch (_) { seen = true; }   // storage blocked: do not nag
+            if (!seen) setTimeout(start, 700);
+        });
+    })();
 </script>
 
 </x-layouts.app>

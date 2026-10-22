@@ -39,9 +39,17 @@ return [
     */
 
     'guards' => [
+        // STAFF (users table) - the default guard, used by the plain "auth" middleware
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
+        ],
+
+        // CUSTOMERS (customers table) - used by "auth:customer" and Auth::guard('customer').
+        // Kept separate so a customer session can never be treated as a staff session.
+        'customer' => [
+            'driver' => 'session',
+            'provider' => 'customers',
         ],
     ],
 
@@ -80,7 +88,7 @@ return [
     |--------------------------------------------------------------------------
     |
     | These configuration options specify the behavior of Laravel's password
-    | reset functionality, including the table utilized for token storage
+    | reset functionality, including the table utilized for token stoarage
     | and the user provider that is invoked to actually retrieve users.
     |
     | The expiry time is the number of minutes that each reset token will be
@@ -103,7 +111,7 @@ return [
 
         'customers' => [
             'provider' => 'customers',
-            'table' => 'password_reset_tokens',
+            'table' => env('AUTH_PASSWORD_RESET_TOKEN_TABLE', 'password_reset_tokens'),
             'expire' => 60,
             'throttle' => 60,
         ],

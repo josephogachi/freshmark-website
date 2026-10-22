@@ -30,6 +30,15 @@ use App\Http\Controllers\ReviewController;
 
 /*
 |--------------------------------------------------------------------------
+| AUTH GUARDS
+|--------------------------------------------------------------------------
+|  auth            -> STAFF  (web guard, users table)
+|  auth:customer   -> CUSTOMERS (customer guard, customers table)
+| The two never share a session login, so a customer can never reach admin pages.
+*/
+
+/*
+|--------------------------------------------------------------------------
 | 1. FRONTEND WEBSITE ROUTES (Blade Monolith)
 |--------------------------------------------------------------------------
 */
@@ -51,11 +60,11 @@ Route::get('/service', function (Request $request) {
 
 /*
 |--------------------------------------------------------------------------
-| 2. ADMIN & DASHBOARD VIEWS (Protected by Web Session)
+| 2. ADMIN & DASHBOARD VIEWS
 |--------------------------------------------------------------------------
 */
 
-// Grouped Admin routes so they are protected by session auth
+// STAFF admin pages (protected by the staff session)
 Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('/', function () { return view('admin.index'); })->name('admin.dashboard');
     Route::get('/branches', function () { return view('admin.branches'); });
@@ -71,8 +80,8 @@ Route::middleware('auth')->prefix('admin')->group(function () {
     Route::get('/staff', function () { return view('admin.staff'); })->name('admin.staff');
 });
 
-// Other Dashboard Routes
-Route::middleware('auth')->group(function () {
+// CUSTOMER portal pages (protected by the customer session)
+Route::middleware('auth:customer')->group(function () {
     Route::get('/dashboard', function () { return view('dashboard.index'); });
     Route::get('/orders/new', function () { return view('dashboard.new-order'); });
     Route::get('/pricing', function () { return view('pricing'); });
@@ -84,7 +93,8 @@ Route::middleware('auth')->group(function () {
 |--------------------------------------------------------------------------
 */
 
-Route::middleware('guest')->group(function () {
+// Customer guest pages (a signed-in customer is redirected away)
+Route::middleware('guest:customer')->group(function () {
     Route::get('/login', function () { return view('auth.login'); })->name('login');
     Route::get('/register', function () { return view('auth.register'); })->name('register');
 
@@ -94,16 +104,23 @@ Route::middleware('guest')->group(function () {
             'email' => $request->query('email')
         ]);
     })->name('password.reset');
+});
 
+// Staff guest pages
+Route::middleware('guest:web')->group(function () {
     Route::get('/staff/login', function () { return view('auth.staff-login'); })->name('staff.login');
     Route::post('/staff/login', [AuthController::class, 'login']);
 
     Route::get('/staff/forgot-password', function () { return view('auth.staff-forgot-password'); })->name('staff.password.request');
 });
 
+// Staff logout
 Route::middleware('auth')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+});
 
+// Customer email-verification notice
+Route::middleware('auth:customer')->group(function () {
     Route::get('/verify-email', function (Request $request) {
         return view('auth.verify-email', ['error' => $request->query('error')]);
     })->name('verification.notice');
@@ -161,18 +178,21 @@ Route::prefix('api')->group(function () {
     Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback']);
 
     // --- STAFF/CUSTOMER PUBLIC ACTIONS ---
-    Route::post('/staff/forgot-password', [PasswordResetController::class, 'sendResetLink']);
-    Route::post('/staff/reset-password', [PasswordResetController::class, 'resetPassword']);
-    Route::post('/admin/forgot-password', [PasswordResetController::class, 'sendResetLink']);
-    Route::post('/admin/reset-password', [PasswordResetController::class, 'resetPassword']);
+    Route::post('/staff/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
+    Route::post('/staff/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
+    Route::post('/admin/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
+    Route::post('/admin/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
 
-    Route::post('/customer/register', [CustomerAuthController::class, 'register']);
-    Route::post('/customer/login', [CustomerAuthController::class, 'login']);
-    Route::post('/customer/forgot-password', [CustomerPasswordResetController::class, 'sendResetLink']);
-    Route::post('/customer/reset-password', [CustomerPasswordResetController::class, 'resetPassword']);
-    Route::get('/customer/email/verify/{id}/{hash}', [CustomerAuthController::class, 'verifyEmail'])->name('verification.verify');
+    Route::post('/customer/register', [CustomerAuthController::class, 'register'])->middleware('throttle:20,1');
+    Route::post('/customer/login', [CustomerAuthController::class, 'login'])->middleware('throttle:30,1');
+    Route::post('/customer/forgot-password', [CustomerPasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
+    Route::post('/customer/reset-password', [CustomerPasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
+    // Verification links must be signed (unforgeable) and are rate-limited
+    Route::get('/customer/email/verify/{id}/{hash}', [CustomerAuthController::class, 'verifyEmail'])
+        ->middleware(['signed', 'throttle:6,1'])
+        ->name('verification.verify');
 
-    // --- PROTECTED ROUTES (Using Session 'auth' instead of 'auth:sanctum') ---
+    // --- PROTECTED STAFF ROUTES (staff session) ---
     Route::middleware('auth')->group(function () {
 
         // 🟡 BUSINESS OWNER & STORE MANAGER (Super Admin & Admin)
@@ -271,21 +291,21 @@ Route::prefix('api')->group(function () {
         Route::get('/admin/customers/export', [CustomerController::class, 'exportContacts']);
         Route::get('/admin/customers/{id}', [CustomerController::class, 'show'])->whereNumber('id');
         Route::post('/admin/customers/{id}/loyalty', [CustomerController::class, 'adjustLoyalty'])->whereNumber('id');
+    });
 
-        // 🔵 CUSTOMER PORTAL
-        Route::prefix('customer')->group(function () {
-            Route::post('/logout', [CustomerAuthController::class, 'logout']);
-            Route::get('/me', [CustomerAuthController::class, 'me']);
-            Route::put('/profile', [CustomerAuthController::class, 'updateProfile']);
+    // --- 🔵 CUSTOMER PORTAL (customer session - separate from staff) ---
+    Route::middleware('auth:customer')->prefix('customer')->group(function () {
+        Route::post('/logout', [CustomerAuthController::class, 'logout']);
+        Route::get('/me', [CustomerAuthController::class, 'me']);
+        Route::put('/profile', [CustomerAuthController::class, 'updateProfile'])->middleware('throttle:10,1');
 
-            Route::get('/orders', [OrderController::class, 'customerOrders']);
-            Route::post('/orders', [OrderController::class, 'storeOnlineOrder']);
+        Route::get('/orders', [OrderController::class, 'customerOrders']);
+        Route::post('/orders', [OrderController::class, 'storeOnlineOrder']);
 
-            Route::get('/reviews', [ReviewController::class, 'customerIndex']);
-            Route::post('/reviews', [ReviewController::class, 'store']);
+        Route::get('/reviews', [ReviewController::class, 'customerIndex']);
+        Route::post('/reviews', [ReviewController::class, 'store']);
 
-            Route::post('/mpesa/pay', [MpesaController::class, 'initiatePayment']);
-            Route::post('/email/resend', [CustomerAuthController::class, 'resendVerification']);
-        });
+        Route::post('/mpesa/pay', [MpesaController::class, 'initiatePayment']);
+        Route::post('/email/resend', [CustomerAuthController::class, 'resendVerification'])->middleware('throttle:3,1');
     });
 });
