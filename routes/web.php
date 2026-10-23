@@ -95,15 +95,23 @@ Route::middleware('auth:customer')->group(function () {
 
 // Customer guest pages (a signed-in customer is redirected away)
 Route::middleware('guest:customer')->group(function () {
+    // Views
     Route::get('/login', function () { return view('auth.login'); })->name('login');
     Route::get('/register', function () { return view('auth.register'); })->name('register');
-
+    
+    Route::get('/forgot-password', function () { return view('auth.forgot-password'); })->name('password.request');
     Route::get('/reset-password', function (Request $request) {
         return view('auth.reset-password', [
             'token' => $request->query('token'),
-            'email' => $request->query('email')
+            'phone' => $request->query('phone')
         ]);
     })->name('password.reset');
+
+    // Customer Authentication Actions (Moved here for CSRF/Session support)
+    Route::post('/customer/register', [CustomerAuthController::class, 'register'])->middleware('throttle:20,1');
+    Route::post('/customer/login', [CustomerAuthController::class, 'login'])->middleware('throttle:30,1');
+    Route::post('/customer/forgot-password', [CustomerPasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
+    Route::post('/customer/reset-password', [CustomerPasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
 });
 
 // Staff guest pages
@@ -177,18 +185,14 @@ Route::prefix('api')->group(function () {
     Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect']);
     Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback']);
 
-    // --- STAFF/CUSTOMER PUBLIC ACTIONS ---
+    // --- STAFF PUBLIC ACTIONS ---
     Route::post('/staff/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
     Route::post('/staff/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
     Route::post('/admin/forgot-password', [PasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
     Route::post('/admin/reset-password', [PasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
 
-    Route::post('/customer/register', [CustomerAuthController::class, 'register'])->middleware('throttle:20,1');
-    Route::post('/customer/login', [CustomerAuthController::class, 'login'])->middleware('throttle:30,1');
-    Route::post('/customer/forgot-password', [CustomerPasswordResetController::class, 'sendResetLink'])->middleware('throttle:5,1');
-    Route::post('/customer/reset-password', [CustomerPasswordResetController::class, 'resetPassword'])->middleware('throttle:5,1');
     // Verification links must be signed (unforgeable) and are rate-limited
-    Route::get('/customer/email/verify/{id}/{hash}', [CustomerAuthController::class, 'verifyEmail'])
+    Route::get('/customer/email/verify/{id}/{hash}', [CustomerPasswordResetController::class, 'verifyEmail'])
         ->middleware(['signed', 'throttle:6,1'])
         ->name('verification.verify');
 
@@ -306,6 +310,6 @@ Route::prefix('api')->group(function () {
         Route::post('/reviews', [ReviewController::class, 'store']);
 
         Route::post('/mpesa/pay', [MpesaController::class, 'initiatePayment']);
-        Route::post('/email/resend', [CustomerAuthController::class, 'resendVerification'])->middleware('throttle:3,1');
+        Route::post('/email/resend', [CustomerPasswordResetController::class, 'resendVerification'])->middleware('throttle:3,1');
     });
 });

@@ -11,7 +11,7 @@ use Illuminate\Support\Str;
 
 class PasswordResetController extends Controller
 {
-    // 1. Send the email link
+    // 1. Send the email link (For Staff/Admins)
     public function sendResetLink(Request $request)
     {
         $request->validate(['email' => 'required|email']);
@@ -31,13 +31,13 @@ class PasswordResetController extends Controller
                     : response()->json(['message' => 'Unable to send reset link.'], 500);
     }
 
-    // 2. Process the new password
+    // 2. Process the new password (For Staff/Admins)
     public function resetPassword(Request $request)
     {
         $request->validate([
             'token' => 'required',
             'email' => 'required|email',
-            'password' => 'required|min:6|confirmed',
+            'password' => 'required|min:8|confirmed', // Updated to min 8 for security
         ]);
 
         $status = Password::broker()->reset(
