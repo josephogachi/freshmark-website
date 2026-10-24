@@ -166,7 +166,18 @@
                 localStorage.setItem('customer_data', JSON.stringify(data.customer));
             } catch (_) { /* storage unavailable */ }
 
-            window.location.replace('/dashboard');
+            // Go back to where the visitor was heading (e.g. the pickup form), otherwise the dashboard.
+            // Only these same-site paths are allowed, which blocks open-redirect tricks.
+            let destination = '/dashboard';
+            try {
+                const candidate = new URLSearchParams(window.location.search).get('next')
+                    || sessionStorage.getItem('freshmark_after_login')
+                    || '';
+                sessionStorage.removeItem('freshmark_after_login');
+                if (/^\/(orders\/new|dashboard)([?#\/]|$)/.test(candidate)) destination = candidate;
+            } catch (_) { /* storage blocked */ }
+
+            window.location.replace(destination);
 
         } catch (err) {
             showError(err.message);
