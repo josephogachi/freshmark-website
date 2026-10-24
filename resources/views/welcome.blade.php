@@ -1,4 +1,4 @@
-<x-layouts.app title="FreshMark Dry Cleaners | Laundry & Dry Cleaning in Kitengela">
+<x-layouts.app title="Kitengela Laundry & Dry Cleaning | Pickup & Delivery | FreshMark">
 
 @php
     /*
@@ -21,18 +21,18 @@
     $cfg = fn (string $key, $default = null) => (isset($cfgData[$key]) && $cfgData[$key] !== '') ? $cfgData[$key] : $default;
 
     // The CMS allows either hero heading to be left blank on purpose, so only fall back when the key is absent
-    $heading1 = array_key_exists('hero_heading_1', $cfgData) ? trim((string) $cfgData['hero_heading_1']) : 'Pressed, folded,';
-    $heading2 = array_key_exists('hero_heading_2', $cfgData) ? trim((string) $cfgData['hero_heading_2']) : 'at your door.';
+    $heading1 = array_key_exists('hero_heading_1', $cfgData) ? trim((string) $cfgData['hero_heading_1']) : 'Laundry & dry cleaning';
+    $heading2 = array_key_exists('hero_heading_2', $cfgData) ? trim((string) $cfgData['hero_heading_2']) : 'in Kitengela.';
     if ($heading1 === '' && $heading2 === '') {
-        $heading1 = 'Pressed, folded,';
-        $heading2 = 'at your door.';
+        $heading1 = 'Laundry & dry cleaning';
+        $heading2 = 'in Kitengela.';
     }
-    $heroText = $cfg('hero_description', 'Dry cleaning, washing and ironing for Kitengela, collected from your door and tracked at every stage.');
+    $heroText = $cfg('hero_description', 'Washing, dry cleaning and ironing collected from your door, cleaned with care and tracked at every stage until it is back with you.');
 
-    $phone      = (string) $cfg('contact_phone', '0729 998 509');
-    $phoneDigits = preg_replace('/\D/', '', $phone);
-    $phoneTel   = str_starts_with($phoneDigits, '0') ? '+254' . substr($phoneDigits, 1) : '+' . $phoneDigits;
-    $email      = (string) $cfg('contact_email', $cfg('support_email', 'info@freshmarkdrycleaners.co.ke'));
+    $phone        = (string) $cfg('contact_phone', '0729 998 509');
+    $phoneDigits  = preg_replace('/\D/', '', $phone);
+    $phoneTel     = str_starts_with($phoneDigits, '0') ? '+254' . substr($phoneDigits, 1) : '+' . $phoneDigits;
+    $email        = (string) $cfg('contact_email', $cfg('support_email', 'info@freshmarkdrycleaners.co.ke'));
     $businessName = (string) $cfg('business_name', 'FreshMark Dry Cleaners');
 
     $resolveUrl = function ($path) {
@@ -49,7 +49,7 @@
 
     /*
      |--------------------------------------------------------------------------
-     | Services (+ starting price from pricing rules)
+     | Services (+ starting price from pricing rules, + photos for the mosaic)
      |--------------------------------------------------------------------------
      */
     $serviceRows = [];
@@ -60,26 +60,87 @@
             ->groupBy($ruleKey)
             ->pluck('min_price', $ruleKey);
 
-        $serviceRows = \Illuminate\Support\Facades\DB::table('service_types')->orderBy('id')->limit(6)->get()->map(fn ($s) => [
-            'id'          => $s->id,
-            'name'        => $s->name,
-            'description' => $s->description ?? '',
-            'image'       => $resolveUrl($s->image_url ?? $s->image_path ?? null),
-            'turnaround'  => $s->turnaround_time ?? null,
-            'from'        => isset($minPrices[$s->id]) ? (float) $minPrices[$s->id] : null,
-        ])->all();
+        $serviceRows = \Illuminate\Support\Facades\DB::table('service_types')->orderBy('id')->limit(9)->get()->map(function ($s) use ($minPrices, $resolveUrl) {
+            $gallery = $s->gallery ?? [];
+            if (is_string($gallery)) $gallery = json_decode($gallery, true) ?: [];
+
+            return [
+                'id'          => $s->id,
+                'name'        => $s->name,
+                'description' => $s->description ?? '',
+                'image'       => $resolveUrl($s->image_url ?? $s->image_path ?? null),
+                'gallery'     => array_values(array_filter(array_map($resolveUrl, (array) $gallery))),
+                'turnaround'  => $s->turnaround_time ?? null,
+                'from'        => isset($minPrices[$s->id]) ? (float) $minPrices[$s->id] : null,
+            ];
+        })->all();
     } catch (\Throwable $e) {
         \Log::error('Homepage services load failed: ' . $e->getMessage());
     }
 
     if (count($serviceRows) === 0) {
         $serviceRows = [
-            ['id' => null, 'name' => 'Dry cleaning',     'description' => 'Careful, professional cleaning for suits, dresses and delicate garments.', 'image' => null, 'turnaround' => null, 'from' => null],
-            ['id' => null, 'name' => 'Wash & fold',      'description' => 'Everyday laundry washed, dried and folded.',                               'image' => null, 'turnaround' => null, 'from' => null],
-            ['id' => null, 'name' => 'Ironing',          'description' => 'Crisp, sharp pressing for shirts, trousers and uniforms.',                  'image' => null, 'turnaround' => null, 'from' => null],
-            ['id' => null, 'name' => 'Duvets & bedding', 'description' => 'Large items cleaned and returned fresh.',                                   'image' => null, 'turnaround' => null, 'from' => null],
+            ['id' => null, 'name' => 'Dry cleaning',     'description' => 'Careful, professional cleaning for suits, dresses and delicate garments.', 'image' => null, 'gallery' => [], 'turnaround' => null, 'from' => null],
+            ['id' => null, 'name' => 'Wash & fold',      'description' => 'Everyday laundry washed, dried and folded.',                               'image' => null, 'gallery' => [], 'turnaround' => null, 'from' => null],
+            ['id' => null, 'name' => 'Ironing',          'description' => 'Crisp, sharp pressing for shirts, trousers and uniforms.',                  'image' => null, 'gallery' => [], 'turnaround' => null, 'from' => null],
+            ['id' => null, 'name' => 'Duvets & bedding', 'description' => 'Large items cleaned and returned fresh.',                                   'image' => null, 'gallery' => [], 'turnaround' => null, 'from' => null],
         ];
     }
+
+    /*
+     |--------------------------------------------------------------------------
+     | Hero mosaic: real photos only (CMS "hero_mosaic_images" + service photos & galleries).
+     | If there are few photos, branded type tiles fill the gaps so it always looks designed.
+     |--------------------------------------------------------------------------
+     */
+    $photos = [];
+    foreach (preg_split('/[\r\n,]+/', (string) $cfg('hero_mosaic_images', '')) ?: [] as $p) {
+        $p = trim($p);
+        if ($p !== '' && ($u = $resolveUrl($p))) {
+            $photos[] = ['src' => $u, 'alt' => 'Laundry and dry cleaning in Kitengela by FreshMark'];
+        }
+    }
+    foreach ($serviceRows as $s) {
+        if ($s['image']) $photos[] = ['src' => $s['image'], 'alt' => $s['name'] . ' in Kitengela - FreshMark'];
+        foreach ($s['gallery'] as $g) $photos[] = ['src' => $g, 'alt' => $s['name'] . ' in Kitengela - FreshMark'];
+    }
+    $seen = [];
+    $photos = array_values(array_filter($photos, function ($p) use (&$seen) {
+        if (isset($seen[$p['src']])) return false;
+        return $seen[$p['src']] = true;
+    }));
+    $photos = array_slice($photos, 0, 12);
+
+    $brandTiles = [
+        ['Pressed',   'bg-[#1A1C4B] text-white'],
+        ['Folded',    'bg-[#f97316] text-white'],
+        ['Delivered', 'bg-[#FAF8F5] text-[#1A1C4B] border border-[#1A1C4B]/15'],
+        ['Tracked',   'bg-[#1A1C4B] text-white'],
+        ['Fresh',     'bg-[#f97316] text-white'],
+        ['Kitengela', 'bg-[#FAF8F5] text-[#1A1C4B] border border-[#1A1C4B]/15'],
+    ];
+    $tiles = [];
+    $b = 0;
+    foreach ($photos as $i => $p) {
+        $tiles[] = ['type' => 'img'] + $p;
+        if (($i + 1) % 3 === 0 && $b < count($brandTiles)) {
+            $tiles[] = ['type' => 'brand', 'text' => $brandTiles[$b][0], 'cls' => $brandTiles[$b][1]];
+            $b++;
+        }
+    }
+    while (count($tiles) < 8) {
+        $bt = $brandTiles[$b % count($brandTiles)];
+        $tiles[] = ['type' => 'brand', 'text' => $bt[0], 'cls' => $bt[1]];
+        $b++;
+    }
+
+    $mosaicCols = [[], [], [], []];
+    foreach ($tiles as $i => $tile) $mosaicCols[$i % 4][] = $tile;
+    $mosaicSpeeds  = [46, 60, 52, 66];                       // seconds per loop (different per column)
+    $mosaicAspects = ['aspect-[4/5]', 'aspect-square', 'aspect-[3/4]', 'aspect-[5/4]'];
+
+    // Photo used beside "Why FreshMark" (CMS "why_image", else a service photo)
+    $whyImage = $resolveUrl($cfg('why_image')) ?: ($photos[1]['src'] ?? ($photos[0]['src'] ?? null));
 
     /*
      |--------------------------------------------------------------------------
@@ -120,11 +181,43 @@
     $stages = ['Received', 'Washing', 'Drying', 'Ironing', 'Ready'];
 
     $steps = [
-        ['t' => 'Schedule',           'd' => 'Choose a time and your address. Sign in to confirm and you are done in under a minute.'],
-        ['t' => 'We collect',         'd' => 'Our rider comes to your door in Kitengela at the time you picked.'],
-        ['t' => 'We clean and press', 'd' => 'Dry cleaning, washing and ironing by our team, tracked at every stage.'],
-        ['t' => 'Back at your door',  'd' => 'You get a message the moment it is ready. Collect with your barcode or have it delivered.'],
+        ['t' => 'Schedule',           'd' => 'Pick a time and your address. Sign in to confirm and you are done in under a minute.',
+         'icon' => '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'],
+        ['t' => 'We collect',         'd' => 'Our rider comes to your door in Kitengela at the time you chose.',
+         'icon' => '<path d="M1 3h15v13H1zM16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>'],
+        ['t' => 'We clean and press', 'd' => 'Dry cleaning, washing and ironing by our team, tracked at every stage.',
+         'icon' => '<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M8 6h.01M12 6h.01"/>'],
+        ['t' => 'Back at your door',  'd' => 'We message you the moment it is ready. Collect with your barcode or have it delivered.',
+         'icon' => '<path d="M3 11l9-8 9 8v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M9 22V12h6v10"/>'],
     ];
+
+    $serviceNames = collect($serviceRows)->pluck('name')->map(fn ($n) => mb_strtolower($n))->implode(', ');
+
+    $faqs = [
+        ['q' => 'Do you offer laundry pickup and delivery in Kitengela?',
+         'a' => 'Yes. We collect and deliver within 8 km of Kitengela Town. Schedule a pickup online, choose a time and address, and our rider comes to your door.'],
+        ['q' => 'Which laundry and dry cleaning services do you offer?',
+         'a' => 'We offer ' . $serviceNames . '. Open the services page for the full list with starting prices and turnaround times.'],
+        ['q' => 'How can I track my laundry?',
+         'a' => 'Every order moves through Received, Washing, Drying, Ironing and Ready. Sign in to your dashboard to follow it, and we message you the moment it is ready.'],
+        ['q' => 'What if I live outside your pickup zone?',
+         'a' => 'You are welcome to drop your garments at our store in Kitengela, and we will take care of the rest.'],
+        ['q' => 'How can I pay?',
+         'a' => 'You can pay with M-Pesa, cash or card.'],
+        ['q' => 'Do you have a loyalty programme?',
+         'a' => 'Yes. You earn loyalty points on paid orders and can redeem them once your balance reaches KES 200. You also earn bonus points when friends join with your referral code.'],
+    ];
+
+    /*
+     |--------------------------------------------------------------------------
+     | SEO
+     |--------------------------------------------------------------------------
+     */
+    $metaTitle = 'Kitengela Laundry & Dry Cleaning | Pickup & Delivery | FreshMark';
+    $metaDescription = 'FreshMark Dry Cleaners offers laundry, dry cleaning, ironing and duvet cleaning in Kitengela, with pickup and delivery to your door and live order tracking.';
+    $ogImage = $photos[0]['src'] ?? null;
+
+    $sameAs = array_values(array_filter([$cfg('facebook_url'), $cfg('instagram_url'), $cfg('tiktok_url'), $cfg('twitter_url')]));
 
     $localBusiness = [
         '@context'    => 'https://schema.org',
@@ -133,22 +226,79 @@
         'url'         => url('/'),
         'telephone'   => $phoneTel,
         'email'       => $email,
-        'areaServed'  => 'Kitengela, Kenya',
+        'description' => $metaDescription,
+        'areaServed'  => ['@type' => 'City', 'name' => 'Kitengela'],
         'address'     => ['@type' => 'PostalAddress', 'addressLocality' => 'Kitengela', 'addressCountry' => 'KE'],
+        'geo'         => ['@type' => 'GeoCoordinates', 'latitude' => -1.4706, 'longitude' => 36.9660],
+        'hasOfferCatalog' => [
+            '@type' => 'OfferCatalog',
+            'name'  => 'Laundry and dry cleaning services',
+            'itemListElement' => collect($serviceRows)->map(fn ($s) => [
+                '@type' => 'Offer',
+                'itemOffered' => ['@type' => 'Service', 'name' => $s['name'], 'description' => $s['description'] ?: null],
+            ])->values()->all(),
+        ],
     ];
+    if ($ogImage) $localBusiness['image'] = $ogImage;
+    if ($sameAs) $localBusiness['sameAs'] = $sameAs;
+    if ($ratingAvg && $ratingCount > 0) {
+        $localBusiness['aggregateRating'] = ['@type' => 'AggregateRating', 'ratingValue' => $ratingAvg, 'reviewCount' => $ratingCount];
+    }
+
+    $faqSchema = [
+        '@context' => 'https://schema.org',
+        '@type'    => 'FAQPage',
+        'mainEntity' => collect($faqs)->map(fn ($f) => [
+            '@type' => 'Question',
+            'name'  => $f['q'],
+            'acceptedAnswer' => ['@type' => 'Answer', 'text' => $f['a']],
+        ])->all(),
+    ];
+    $jsonFlags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG;
+
+    $eyebrow = 'text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]';
+    $h2Style = 'font-size: clamp(2rem, 4.6vw, 3.4rem);';
+    $btnPrimary = 'inline-flex items-center justify-center bg-[#f97316] hover:bg-[#ea580c] text-white font-bold text-[13px] uppercase tracking-[0.1em] px-7 py-4 rounded-lg transition-colors';
+    $btnOutline = 'inline-flex items-center justify-center border-2 border-[#1A1C4B] text-[#1A1C4B] hover:bg-[#1A1C4B] hover:text-white font-bold text-[13px] uppercase tracking-[0.1em] px-7 py-[14px] rounded-lg transition-colors';
 @endphp
 
-<script type="application/ld+json">{!! json_encode($localBusiness, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) !!}</script>
+{{-- SEO tags. Rendered in <head> by the layout's {{ $head ?? '' }} output (see notes). --}}
+<x-slot name="head">
+    <meta name="description" content="{{ $metaDescription }}">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <link rel="canonical" href="{{ url('/') }}">
+    <meta name="theme-color" content="#1A1C4B">
+
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ $businessName }}">
+    <meta property="og:locale" content="en_KE">
+    <meta property="og:title" content="{{ $metaTitle }}">
+    <meta property="og:description" content="{{ $metaDescription }}">
+    <meta property="og:url" content="{{ url('/') }}">
+    @if ($ogImage)<meta property="og:image" content="{{ $ogImage }}">@endif
+
+    <meta name="twitter:card" content="{{ $ogImage ? 'summary_large_image' : 'summary' }}">
+    <meta name="twitter:title" content="{{ $metaTitle }}">
+    <meta name="twitter:description" content="{{ $metaDescription }}">
+    @if ($ogImage)<meta name="twitter:image" content="{{ $ogImage }}">@endif
+
+    <script type="application/ld+json">{!! json_encode($localBusiness, $jsonFlags) !!}</script>
+    <script type="application/ld+json">{!! json_encode($faqSchema, $jsonFlags) !!}</script>
+</x-slot>
 
 <style>
-    /* ---- Hang tag ---- */
-    .fm-tag-shadow { filter: drop-shadow(0 28px 32px rgba(26, 28, 75, 0.22)); }
-    .fm-tag { clip-path: polygon(11% 0, 89% 0, 100% 7%, 100% 100%, 0 100%, 0 7%); }
-    @media (min-width: 1024px) {
-        .fm-tag { transform-origin: 50% 30px; animation: fmSwing 7s ease-in-out infinite; }
-        .fm-tag:focus-within { animation: none; transform: rotate(0deg); }
+    [x-cloak] { display: none !important; }
+
+    /* ---- Continuous photo mosaic ---- */
+    .fm-fade {
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 88%, transparent 100%);
+                mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 88%, transparent 100%);
     }
-    @keyframes fmSwing { 0%, 100% { transform: rotate(-1.3deg); } 50% { transform: rotate(1.3deg); } }
+    .fm-col { animation: fmUp var(--dur, 50s) linear infinite; will-change: transform; }
+    .fm-col.fm-rev { animation-name: fmDown; }
+    .fm-mosaic:hover .fm-col { animation-play-state: paused; }
+    @keyframes fmUp   { from { transform: translateY(0); }    to { transform: translateY(-50%); } }
+    @keyframes fmDown { from { transform: translateY(-50%); } to { transform: translateY(0); } }
 
     /* ---- Tracked-stages strip (10s loop, 2s per stage) ---- */
     .fm-stage-dot   { background: rgba(26, 28, 75, 0.25); }
@@ -165,7 +315,8 @@
     @keyframes fmFill  { 0% { width: 0; opacity: 1; } 80% { width: 80%; opacity: 1; } 96% { width: 80%; opacity: 1; } 99% { width: 80%; opacity: 0; } 100% { width: 0; opacity: 0; } }
 
     @media (prefers-reduced-motion: reduce) {
-        .fm-tag, .fm-stage-dot, .fm-stage-label, .fm-stages-fill { animation: none !important; }
+        .fm-col, .fm-stage-dot, .fm-stage-label, .fm-stages-fill { animation: none !important; }
+        .fm-copy-2 { display: none; }
         .fm-stage-label { opacity: 1; }
         .fm-stages-fill { display: none; }
     }
@@ -190,105 +341,224 @@
     @endif
 
     {{-- ================= 1. HERO ================= --}}
-    <section class="relative bg-[#FAF8F5]">
-        <div class="max-w-7xl mx-auto px-5 sm:px-8 min-h-[calc(100svh-5rem)] flex flex-col">
+    <section class="relative bg-white pt-12 sm:pt-16 lg:pt-20">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 text-center">
+            <p class="{{ $eyebrow }}">Laundry &amp; dry cleaning &middot; Kitengela, Kenya</p>
 
-            <div class="flex-1 grid lg:grid-cols-12 gap-16 lg:gap-8 items-center pt-14 pb-14 lg:pt-8 lg:pb-12">
+            <h1 class="mt-5 font-extrabold tracking-[-0.035em] leading-[1]" style="font-size: clamp(2.5rem, 7.2vw, 5.6rem);">
+                @if ($heading1 !== '')<span class="block">{{ $heading1 }}</span>@endif
+                @if ($heading2 !== '')<span class="block text-[#f97316]">{{ $heading2 }}</span>@endif
+            </h1>
 
-                {{-- Statement --}}
-                <div class="lg:col-span-7">
-                    <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">Dry cleaning &amp; laundry &middot; Kitengela</p>
+            <p class="mt-6 mx-auto max-w-2xl text-base sm:text-lg leading-relaxed text-[#1A1C4B]/70">{{ $heroText }}</p>
 
-                    <h1 class="mt-6 font-extrabold tracking-[-0.035em] leading-[0.96]" style="font-size: clamp(2.9rem, 7.4vw, 6.4rem);">
-                        @if ($heading1 !== '')<span class="block">{{ $heading1 }}</span>@endif
-                        @if ($heading2 !== '')<span class="block text-[#f97316]">{{ $heading2 }}</span>@endif
-                    </h1>
-
-                    <p class="mt-8 max-w-md text-lg leading-relaxed text-[#1A1C4B]/70">{{ $heroText }}</p>
-
-                    <div class="mt-10 flex flex-wrap items-center gap-x-8 gap-y-5">
-                        <a href="#pickup" class="inline-flex items-center bg-[#f97316] hover:bg-[#ea580c] text-white font-bold text-[13px] uppercase tracking-[0.12em] px-7 py-4 transition-colors">
-                            Schedule a pickup
-                        </a>
-                        <a href="tel:{{ $phoneTel }}" class="font-bold border-b-2 border-[#1A1C4B] hover:border-[#f97316] hover:text-[#f97316] transition-colors pb-0.5">
-                            Call {{ $phone }}
-                        </a>
-                    </div>
-
-                    @if ($ratingAvg)
-                        <p class="mt-9 text-sm text-[#1A1C4B]/60">
-                            <span class="font-bold text-[#1A1C4B]">{{ number_format($ratingAvg, 1) }} / 5</span>
-                            from {{ number_format($ratingCount) }} customer {{ \Illuminate\Support\Str::plural('review', $ratingCount) }}
-                        </p>
-                    @endif
-                </div>
-
-                {{-- Hang tag: the pickup booking form --}}
-                <div class="lg:col-span-5">
-                    <div id="pickup" x-data="bookingWidget()" class="relative mx-auto w-full max-w-[420px] pt-24 scroll-mt-24">
-
-                        {{-- string --}}
-                        <div class="absolute left-1/2 top-0 -translate-x-1/2 w-[2px] h-[calc(6rem+30px)] bg-[#f97316] z-20 pointer-events-none"></div>
-
-                        <div class="fm-tag-shadow">
-                            <div class="fm-tag relative bg-[#1A1C4B] text-white px-7 sm:px-9 pt-14 pb-9">
-
-                                {{-- grommet --}}
-                                <span class="absolute left-1/2 top-[22px] -translate-x-1/2 w-4 h-4 rounded-full bg-[#FAF8F5] border-2 border-[#f97316] z-10"></span>
-
-                                <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">Pickup request</p>
-                                <h2 class="mt-2 text-3xl font-extrabold tracking-tight leading-[1.05]">Tell us when<br>and where.</h2>
-
-                                <div class="mt-6 border-t border-dashed border-white/25"></div>
-
-                                <form @submit.prevent="submit()" novalidate class="mt-6 space-y-6">
-
-                                    {{-- Location --}}
-                                    <div>
-                                        <span class="block text-[10px] font-bold uppercase tracking-[0.18em] text-white/55">Location</span>
-                                        <button type="button" @click="detect()" :disabled="locating"
-                                            class="mt-1 w-full flex items-center justify-between gap-3 border-b border-white/30 hover:border-[#f97316] py-2.5 text-left text-sm transition-colors disabled:opacity-70">
-                                            <span class="flex items-center gap-2.5 min-w-0">
-                                                <span class="w-2 h-2 rounded-full shrink-0" :class="dotClass"></span>
-                                                <span class="truncate" :class="textClass" x-text="statusText"></span>
-                                            </span>
-                                            <span class="shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#f97316]" x-text="distanceKm === null ? 'Detect' : 'Retry'"></span>
-                                        </button>
-                                        <p x-show="locationError" style="display: none;" x-text="locationError" class="mt-2 text-xs text-orange-200" role="alert"></p>
-                                    </div>
-
-                                    {{-- Time --}}
-                                    <div>
-                                        <label for="pickupTime" class="block text-[10px] font-bold uppercase tracking-[0.18em] text-white/55">Pickup time</label>
-                                        <input id="pickupTime" type="datetime-local" x-model="pickupDate" :min="minDate" required
-                                            class="mt-1 w-full bg-transparent border-0 border-b border-white/30 focus:border-[#f97316] focus:ring-0 outline-none py-2.5 text-sm text-white [color-scheme:dark] transition-colors">
-                                    </div>
-
-                                    {{-- Address --}}
-                                    <div>
-                                        <label for="pickupAddress" class="block text-[10px] font-bold uppercase tracking-[0.18em] text-white/55">Pickup address</label>
-                                        <input id="pickupAddress" type="text" x-model="pickupAddress" maxlength="255" placeholder="Estate, house number, landmark" required
-                                            class="mt-1 w-full bg-transparent border-0 border-b border-white/30 focus:border-[#f97316] focus:ring-0 outline-none py-2.5 text-sm text-white placeholder:text-white/35 transition-colors">
-                                    </div>
-
-                                    <p x-show="isOutOfZone" style="display: none;" class="text-sm leading-relaxed text-orange-200">
-                                        We cannot collect from your location yet. You are welcome to drop your garments at our store.
-                                    </p>
-                                    <p x-show="formError" style="display: none;" x-text="formError" class="text-sm text-orange-200" role="alert"></p>
-
-                                    <button type="submit" :disabled="!canSubmit"
-                                        class="w-full py-4 text-[13px] font-bold uppercase tracking-[0.12em] transition-colors"
-                                        :class="canSubmit ? 'bg-[#f97316] hover:bg-[#ea580c] text-white' : 'bg-white/10 text-white/40 cursor-not-allowed'"
-                                        x-text="buttonText"></button>
-                                </form>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <div class="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
+                <a href="#pickup" class="{{ $btnPrimary }}">Schedule a pickup</a>
+                <a href="#services" class="{{ $btnOutline }}">View services</a>
             </div>
 
+            @if ($ratingAvg)
+                <p class="mt-6 text-sm text-[#1A1C4B]/60">
+                    <span class="font-bold text-[#1A1C4B]">{{ number_format($ratingAvg, 1) }} / 5</span>
+                    from {{ number_format($ratingCount) }} customer {{ \Illuminate\Support\Str::plural('review', $ratingCount) }}
+                </p>
+            @endif
+        </div>
+
+        {{-- Continuous mosaic --}}
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 mt-10 sm:mt-14">
+            <div class="fm-mosaic fm-fade relative h-[400px] sm:h-[500px] lg:h-[580px] overflow-hidden rounded-3xl bg-[#FAF8F5] p-2 sm:p-3">
+                <div class="grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 h-full">
+                    @foreach ($mosaicCols as $ci => $col)
+                        <div class="h-full overflow-hidden {{ $ci === 3 ? 'hidden sm:block' : '' }}">
+                            <div class="fm-col {{ $ci % 2 === 1 ? 'fm-rev' : '' }}" style="--dur: {{ $mosaicSpeeds[$ci] }}s;">
+                                @foreach ([1, 2] as $copy)
+                                    <div class="{{ $copy === 2 ? 'fm-copy-2' : '' }}" @if ($copy === 2) aria-hidden="true" @endif>
+                                        @foreach ($col as $ti => $tile)
+                                            @php $aspect = $mosaicAspects[($ci * 2 + $ti) % 4]; @endphp
+                                            @if ($tile['type'] === 'img')
+                                                <div class="mb-2 sm:mb-3 overflow-hidden rounded-2xl bg-slate-200 {{ $aspect }}">
+                                                    <img src="{{ $tile['src'] }}" alt="{{ $copy === 1 ? $tile['alt'] : '' }}" loading="lazy" decoding="async" class="w-full h-full object-cover">
+                                                </div>
+                                            @else
+                                                <div class="mb-2 sm:mb-3 rounded-2xl p-4 sm:p-5 flex items-end {{ $aspect }} {{ $tile['cls'] }}">
+                                                    <span class="text-2xl sm:text-3xl font-extrabold tracking-tight leading-none">{{ $tile['text'] }}<span class="text-[#f97316]">.</span></span>
+                                                </div>
+                                            @endif
+                                        @endforeach
+                                    </div>
+                                @endforeach
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </div>
+
+        {{-- Pickup booking bar (overlaps the mosaic) --}}
+        <div id="pickup" x-data="bookingWidget()" class="relative z-10 max-w-5xl mx-auto px-5 sm:px-8 -mt-8 sm:-mt-10 pb-16 sm:pb-20 scroll-mt-24">
+            <div class="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 shadow-[0_24px_60px_-24px_rgba(26,28,75,0.35)]">
+
+                <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pb-4 mb-5 border-b border-dashed border-[#1A1C4B]/20">
+                    <div>
+                        <p class="{{ $eyebrow }}">Pickup request</p>
+                        <h2 class="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight">Schedule a pickup in Kitengela</h2>
+                    </div>
+                    <p class="inline-flex items-center gap-2 text-xs font-semibold text-[#1A1C4B]/60">
+                        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        Pickup &amp; delivery within 8 km
+                    </p>
+                </div>
+
+                <form @submit.prevent="submit()" novalidate class="grid gap-4 lg:grid-cols-12 lg:items-end">
+
+                    <div class="lg:col-span-3">
+                        <span class="block text-[10px] font-bold uppercase tracking-[0.18em] text-[#1A1C4B]/55">Location</span>
+                        <button type="button" @click="detect()" :disabled="locating"
+                            class="mt-1.5 w-full flex items-center justify-between gap-3 rounded-lg border border-slate-200 hover:border-[#f97316] px-3 py-3 text-left text-sm transition-colors disabled:opacity-70">
+                            <span class="flex items-center gap-2.5 min-w-0">
+                                <span class="w-2 h-2 rounded-full shrink-0" :class="dotClass"></span>
+                                <span class="truncate" :class="textClass" x-text="statusText"></span>
+                            </span>
+                            <span class="shrink-0 text-[11px] font-bold uppercase tracking-wider text-[#f97316]" x-text="distanceKm === null ? 'Detect' : 'Retry'"></span>
+                        </button>
+                    </div>
+
+                    <div class="lg:col-span-3">
+                        <label for="pickupTime" class="block text-[10px] font-bold uppercase tracking-[0.18em] text-[#1A1C4B]/55">Pickup time</label>
+                        <input id="pickupTime" type="datetime-local" x-model="pickupDate" :min="minDate" required
+                            class="mt-1.5 w-full rounded-lg border border-slate-200 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316] outline-none px-3 py-3 text-sm text-[#1A1C4B] transition-colors">
+                    </div>
+
+                    <div class="lg:col-span-4">
+                        <label for="pickupAddress" class="block text-[10px] font-bold uppercase tracking-[0.18em] text-[#1A1C4B]/55">Pickup address</label>
+                        <input id="pickupAddress" type="text" x-model="pickupAddress" maxlength="255" placeholder="Estate, house number, landmark" required
+                            class="mt-1.5 w-full rounded-lg border border-slate-200 focus:border-[#f97316] focus:ring-1 focus:ring-[#f97316] outline-none px-3 py-3 text-sm text-[#1A1C4B] placeholder:text-slate-400 transition-colors">
+                    </div>
+
+                    <div class="lg:col-span-2">
+                        <button type="submit" :disabled="!canSubmit"
+                            class="w-full py-3.5 rounded-lg text-[13px] font-bold uppercase tracking-[0.1em] transition-colors"
+                            :class="canSubmit ? 'bg-[#f97316] hover:bg-[#ea580c] text-white' : 'bg-slate-100 text-slate-400 cursor-not-allowed'"
+                            x-text="buttonText"></button>
+                    </div>
+
+                    <div class="lg:col-span-12 space-y-1 empty:hidden">
+                        <p x-show="locationError" style="display: none;" x-text="locationError" class="text-sm text-red-600" role="alert"></p>
+                        <p x-show="isOutOfZone" style="display: none;" class="text-sm text-red-600">
+                            We cannot collect from your location yet. You are welcome to drop your garments at our store.
+                        </p>
+                        <p x-show="formError" style="display: none;" x-text="formError" class="text-sm text-red-600" role="alert"></p>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </section>
+
+    {{-- ================= 2. TRUST NUMBERS ================= --}}
+    <section class="bg-[#FAF8F5] border-y border-[#1A1C4B]/10">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 py-10 sm:py-12">
+            <h2 class="text-center text-lg sm:text-xl font-extrabold tracking-tight">Trusted by families and businesses in Kitengela</h2>
+            <dl class="mt-8 grid grid-cols-3 gap-4 text-center">
+                @foreach ($stats as $stat)
+                    <div>
+                        <dt class="order-2 mt-2 text-[10px] sm:text-xs font-bold uppercase tracking-[0.16em] text-[#1A1C4B]/55">{{ $stat['label'] }}</dt>
+                        <dd class="font-extrabold tracking-[-0.03em] leading-none tabular-nums" style="font-size: clamp(2rem, 6vw, 3.6rem);" x-data="animatedNumber({{ $stat['value'] }})">
+                            <span x-text="value">{{ $stat['value'] }}</span><span class="text-[#f97316]">+</span>
+                        </dd>
+                    </div>
+                @endforeach
+            </dl>
+        </div>
+    </section>
+
+    {{-- ================= 3. SERVICES ================= --}}
+    <section id="services" class="bg-white py-20 md:py-28 scroll-mt-16">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8">
+            <div class="flex flex-wrap items-end justify-between gap-6">
+                <div class="max-w-2xl">
+                    <p class="{{ $eyebrow }}">What we clean</p>
+                    <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">
+                        <span class="text-[#f97316]">Laundry &amp; dry cleaning</span> services in Kitengela
+                    </h2>
+                    <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">Everything you wear or sleep on, cleaned with care and returned to your door. Starting prices shown below, with the full price list on each service page.</p>
+                </div>
+                <a href="/services" class="text-sm font-bold border-b-2 border-[#1A1C4B] hover:border-[#f97316] hover:text-[#f97316] transition-colors pb-0.5">All services &amp; prices</a>
+            </div>
+
+            <ul class="mt-12 grid sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+                @php $tileBg = ['bg-[#1A1C4B] text-white', 'bg-[#f97316] text-white', 'bg-[#FAF8F5] text-[#1A1C4B]']; @endphp
+                @foreach ($serviceRows as $i => $svc)
+                    <li>
+                        <a href="{{ $svc['id'] ? '/service?id=' . $svc['id'] : '/services' }}"
+                            class="group h-full flex flex-col rounded-2xl border border-slate-200 bg-white overflow-hidden hover:border-[#f97316] transition-colors">
+
+                            <div class="aspect-[4/3] overflow-hidden">
+                                @if ($svc['image'])
+                                    <img src="{{ $svc['image'] }}" alt="{{ $svc['name'] }} in Kitengela" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500">
+                                @else
+                                    <div class="w-full h-full p-6 flex flex-col justify-between {{ $tileBg[$i % 3] }}">
+                                        <span class="text-5xl font-extrabold tabular-nums opacity-90">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</span>
+                                        <span class="text-2xl font-extrabold tracking-tight leading-tight">{{ $svc['name'] }}</span>
+                                    </div>
+                                @endif
+                            </div>
+
+                            <div class="flex-1 flex flex-col p-5 sm:p-6">
+                                <h3 class="text-xl font-extrabold tracking-tight">{{ $svc['name'] }}</h3>
+                                @if ($svc['description'])
+                                    <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/65">{{ \Illuminate\Support\Str::limit($svc['description'], 120) }}</p>
+                                @endif
+
+                                <div class="mt-auto pt-5 flex items-center justify-between gap-3 text-xs font-bold uppercase tracking-wider">
+                                    <span class="text-[#1A1C4B]/55">
+                                        @if ($svc['from'])From KES {{ number_format($svc['from']) }}@endif
+                                        @if ($svc['from'] && $svc['turnaround']) &middot; @endif
+                                        @if ($svc['turnaround']){{ $svc['turnaround'] }}@endif
+                                    </span>
+                                    <span class="text-[#f97316] group-hover:translate-x-1 transition-transform">View &rarr;</span>
+                                </div>
+                            </div>
+                        </a>
+                    </li>
+                @endforeach
+            </ul>
+
+            <div class="mt-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <a href="#pickup" class="{{ $btnPrimary }}">Schedule a pickup</a>
+                <a href="/services" class="{{ $btnOutline }}">View all services</a>
+            </div>
+        </div>
+    </section>
+
+    {{-- ================= 4. HOW IT WORKS ================= --}}
+    <section id="how" class="bg-[#FAF8F5] py-20 md:py-28 scroll-mt-16">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8">
+            <div class="max-w-2xl">
+                <p class="{{ $eyebrow }}">How it works</p>
+                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">
+                    How FreshMark <em class="text-[#f97316]">works</em>
+                </h2>
+                <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">Four simple steps. You choose the time, we do the heavy lifting.</p>
+            </div>
+
+            <ol class="relative mt-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
+                <div class="hidden lg:block absolute top-6 left-[6%] right-[6%] border-t border-dashed border-[#1A1C4B]/25"></div>
+
+                @foreach ($steps as $i => $step)
+                    <li class="relative">
+                        <div class="relative z-10 w-12 h-12 rounded-full bg-white border border-[#1A1C4B]/20 text-[#1A1C4B] flex items-center justify-center">
+                            <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{!! $step['icon'] !!}</svg>
+                        </div>
+                        <p class="mt-5 text-xs font-bold tabular-nums text-[#f97316]">Step {{ $i + 1 }}</p>
+                        <h3 class="mt-1 text-xl font-extrabold tracking-tight">{{ $step['t'] }}</h3>
+                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/65">{{ $step['d'] }}</p>
+                    </li>
+                @endforeach
+            </ol>
+
             {{-- Tracked-stages strip --}}
-            <div class="border-t border-[#1A1C4B]/15 pt-6 pb-8">
+            <div class="mt-16 rounded-2xl bg-white border border-[#1A1C4B]/10 px-5 sm:px-8 py-6">
                 <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 mb-6">
                     <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#1A1C4B]/60">Every order, tracked</p>
                     <a href="/login" class="text-sm font-bold text-[#1A1C4B] hover:text-[#f97316] transition-colors">Follow yours in your dashboard &rarr;</a>
@@ -309,146 +579,66 @@
         </div>
     </section>
 
-    {{-- ================= 2. HOW IT WORKS ================= --}}
-    <section id="how" class="bg-white py-24 md:py-32">
-        <div class="max-w-7xl mx-auto px-5 sm:px-8">
-            <div class="max-w-2xl">
-                <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">How it works</p>
-                <h2 class="mt-4 font-extrabold tracking-[-0.03em] leading-[1.02]" style="font-size: clamp(2.2rem, 5vw, 3.75rem);">Four steps. We do the heavy lifting.</h2>
-            </div>
+    {{-- ================= 5. WHY FRESHMARK ================= --}}
+    <section class="bg-white py-20 md:py-28">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
+            <div>
+                <p class="{{ $eyebrow }}">Why FreshMark</p>
+                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">
+                    3 reasons to choose <em class="text-[#f97316]">FreshMark</em>
+                </h2>
 
-            <ol class="mt-16 grid md:grid-cols-2 lg:grid-cols-4 border-t border-[#1A1C4B]/15">
-                @foreach ($steps as $i => $step)
-                    <li class="py-8 md:pr-8 border-b lg:border-b-0 border-[#1A1C4B]/15 {{ $i > 0 ? 'lg:border-l lg:pl-8' : '' }}">
-                        <span class="block text-5xl font-extrabold tracking-tight text-[#f97316] tabular-nums">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</span>
-                        <h3 class="mt-6 text-xl font-extrabold tracking-tight">{{ $step['t'] }}</h3>
-                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/65">{{ $step['d'] }}</p>
-                    </li>
-                @endforeach
-            </ol>
-        </div>
-    </section>
-
-    {{-- ================= 3. SERVICES ================= --}}
-    <section id="services" class="bg-[#FAF8F5] py-24 md:py-32">
-        <div class="max-w-7xl mx-auto px-5 sm:px-8">
-            <div class="flex flex-wrap items-end justify-between gap-6">
-                <div class="max-w-2xl">
-                    <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">What we clean</p>
-                    <h2 class="mt-4 font-extrabold tracking-[-0.03em] leading-[1.02]" style="font-size: clamp(2.2rem, 5vw, 3.75rem);">If it can be worn or slept on, we have it covered.</h2>
-                </div>
-                <a href="/services" class="text-sm font-bold border-b-2 border-[#1A1C4B] hover:border-[#f97316] hover:text-[#f97316] transition-colors pb-0.5">All services</a>
-            </div>
-
-            <div x-data="{ active: 0 }" class="mt-14 grid lg:grid-cols-12 gap-12 lg:gap-16">
-
-                <ol class="lg:col-span-7 border-t border-[#1A1C4B]/15">
-                    @foreach ($serviceRows as $i => $svc)
-                        <li>
-                            <a href="{{ $svc['id'] ? '/service?id=' . $svc['id'] : '/services' }}"
-                                @mouseenter="active = {{ $i }}" @focus="active = {{ $i }}"
-                                class="group flex items-start gap-5 sm:gap-8 py-7 border-b border-[#1A1C4B]/15 transition-colors"
-                                :class="active === {{ $i }} ? 'text-[#f97316]' : 'text-[#1A1C4B]'">
-                                <span class="pt-2 text-xs font-bold tabular-nums text-[#1A1C4B]/40 w-6 shrink-0">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</span>
-
-                                <span class="flex-1 min-w-0">
-                                    <span class="block text-3xl sm:text-4xl font-extrabold tracking-[-0.02em] leading-tight">{{ $svc['name'] }}</span>
-                                    @if ($svc['description'])
-                                        <span class="mt-2 block max-w-md text-[15px] leading-relaxed text-[#1A1C4B]/65">{{ \Illuminate\Support\Str::limit($svc['description'], 140) }}</span>
-                                    @endif
-                                    @if ($svc['from'] || $svc['turnaround'])
-                                        <span class="mt-3 block text-xs font-bold uppercase tracking-wider text-[#1A1C4B]/50">
-                                            @if ($svc['from'])From KES {{ number_format($svc['from']) }}@endif
-                                            @if ($svc['from'] && $svc['turnaround']) &middot; @endif
-                                            @if ($svc['turnaround']){{ $svc['turnaround'] }} turnaround @endif
-                                        </span>
-                                    @endif
-                                </span>
-
-                                @if ($svc['image'])
-                                    <img src="{{ $svc['image'] }}" alt="" loading="lazy" class="lg:hidden w-20 h-20 object-cover shrink-0">
-                                @endif
-                                <span aria-hidden="true" class="hidden lg:block pt-1 text-2xl font-bold transition-transform group-hover:translate-x-1">&rarr;</span>
-                            </a>
-                        </li>
-                    @endforeach
-                </ol>
-
-                {{-- Preview that follows the hovered / focused service (desktop) --}}
-                <div class="hidden lg:block lg:col-span-5">
-                    <div class="sticky top-28 aspect-[4/5] bg-[#1A1C4B] overflow-hidden">
-                        @foreach ($serviceRows as $i => $svc)
-                            <div x-show="active === {{ $i }}" x-transition.opacity.duration.300ms style="{{ $i > 0 ? 'display: none;' : '' }}" class="absolute inset-0">
-                                @if ($svc['image'])
-                                    <img src="{{ $svc['image'] }}" alt="{{ $svc['name'] }}" loading="lazy" class="w-full h-full object-cover">
-                                @else
-                                    <div class="w-full h-full p-10 flex flex-col justify-between">
-                                        <span class="text-7xl font-extrabold text-[#f97316] tabular-nums">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</span>
-                                        <span class="text-4xl font-extrabold tracking-tight text-white leading-tight">{{ $svc['name'] }}</span>
-                                    </div>
-                                @endif
-                            </div>
-                        @endforeach
+                <div class="mt-10 space-y-8">
+                    <div>
+                        <h3 class="text-lg font-extrabold tracking-tight text-[#f97316]">1. Tracked, not guessed</h3>
+                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">Every order moves through Received, Washing, Drying, Ironing and Ready. Follow it from your dashboard and get a message the moment it is ready.</p>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-extrabold tracking-tight">2. Pickup and delivery in Kitengela</h3>
+                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">We collect from customers within 8 km of Kitengela Town. Outside the zone? Drop your garments at our store and we handle the rest.</p>
+                    </div>
+                    <div>
+                        <h3 class="text-lg font-extrabold tracking-tight">3. Points that pay you back</h3>
+                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">Earn loyalty points on paid orders and redeem them once your balance reaches KES 200. Invite friends and earn bonus points when they join.</p>
                     </div>
                 </div>
-            </div>
-        </div>
-    </section>
 
-    {{-- ================= 4. NUMBERS ================= --}}
-    <section class="bg-[#1A1C4B] text-white">
-        <div class="max-w-7xl mx-auto px-5 sm:px-8">
-            <div class="grid sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-white/15">
-                @foreach ($stats as $stat)
-                    <div class="py-12 sm:py-16 sm:px-10 first:sm:pl-0 last:sm:pr-0">
-                        <p class="font-extrabold tracking-[-0.04em] leading-none tabular-nums" style="font-size: clamp(3.5rem, 8vw, 6rem);" x-data="animatedNumber({{ $stat['value'] }})">
-                            <span x-text="value">{{ $stat['value'] }}</span><span class="text-[#f97316]">+</span>
-                        </p>
-                        <p class="mt-4 text-xs font-bold uppercase tracking-[0.2em] text-white/60">{{ $stat['label'] }}</p>
+                <a href="#pickup" class="{{ $btnPrimary }} mt-10">Schedule a pickup</a>
+            </div>
+
+            @if ($whyImage)
+                <div class="aspect-[4/5] rounded-3xl overflow-hidden bg-[#FAF8F5]">
+                    <img src="{{ $whyImage }}" alt="Laundry and dry cleaning care in Kitengela - FreshMark" loading="lazy" decoding="async" class="w-full h-full object-cover">
+                </div>
+            @else
+                <div class="aspect-[4/5] rounded-3xl bg-[#1A1C4B] text-white p-8 sm:p-10 flex flex-col justify-between">
+                    <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">Pickup &amp; delivery</p>
+                    <div>
+                        <p class="font-extrabold tracking-[-0.04em] leading-none" style="font-size: clamp(4rem, 12vw, 7rem);">8<span class="text-[#f97316]">km</span></p>
+                        <p class="mt-4 text-lg font-bold leading-snug max-w-xs">around Kitengela Town, collected from your door.</p>
                     </div>
-                @endforeach
-            </div>
-        </div>
-    </section>
-
-    {{-- ================= 5. THE FRESHMARK STANDARD ================= --}}
-    <section class="bg-white py-24 md:py-32">
-        <div class="max-w-7xl mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-12 lg:gap-16">
-            <div class="lg:col-span-5">
-                <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">The FreshMark standard</p>
-                <h2 class="mt-4 font-extrabold tracking-[-0.03em] leading-[1.02]" style="font-size: clamp(2.2rem, 5vw, 3.75rem);">Laundry that keeps its word.</h2>
-            </div>
-
-            <div class="lg:col-span-7 border-t border-[#1A1C4B]/15">
-                <div class="py-8 border-b border-[#1A1C4B]/15">
-                    <h3 class="text-xl font-extrabold tracking-tight">Tracked, not guessed.</h3>
-                    <p class="mt-2 max-w-xl text-[15px] leading-relaxed text-[#1A1C4B]/65">Every order moves through Received, Washing, Drying, Ironing and Ready. Follow it from your dashboard and get a message the moment it is ready.</p>
                 </div>
-                <div class="py-8 border-b border-[#1A1C4B]/15">
-                    <h3 class="text-xl font-extrabold tracking-tight">Pickup and delivery in Kitengela.</h3>
-                    <p class="mt-2 max-w-xl text-[15px] leading-relaxed text-[#1A1C4B]/65">We collect from customers within 8 km of Kitengela Town. Outside the zone? Drop your garments at our store and we handle the rest.</p>
-                </div>
-                <div class="py-8 border-b border-[#1A1C4B]/15">
-                    <h3 class="text-xl font-extrabold tracking-tight">Points that pay you back.</h3>
-                    <p class="mt-2 max-w-xl text-[15px] leading-relaxed text-[#1A1C4B]/65">Earn loyalty points on paid orders and redeem them once your balance reaches KES 200. Invite friends and earn bonus points when they join.</p>
-                </div>
-            </div>
+            @endif
         </div>
     </section>
 
     {{-- ================= 6. CUSTOMER WORDS (real reviews only) ================= --}}
     @if ($testimonials->isNotEmpty())
-        <section class="bg-[#FAF8F5] py-24 md:py-32">
-            <div class="max-w-7xl mx-auto px-5 sm:px-8">
-                <p class="text-[11px] font-bold uppercase tracking-[0.22em] text-[#f97316]">Customer words</p>
-                <div class="mt-12 grid md:grid-cols-3 gap-10 lg:gap-14">
+        <section class="bg-[#FAF8F5] py-20 md:py-28">
+            <div class="max-w-6xl mx-auto px-5 sm:px-8">
+                <p class="{{ $eyebrow }}">Customer words</p>
+                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">What Kitengela says about us</h2>
+
+                <div class="mt-12 grid md:grid-cols-3 gap-6">
                     @foreach ($testimonials as $t)
-                        <figure class="border-t-2 border-[#1A1C4B] pt-6">
-                            <blockquote class="text-xl font-bold leading-snug tracking-tight">&ldquo;{{ \Illuminate\Support\Str::limit($t->comment, 170) }}&rdquo;</blockquote>
-                            <figcaption class="mt-5 text-sm text-[#1A1C4B]/60">
-                                <span class="font-bold text-[#1A1C4B]">{{ \Illuminate\Support\Str::before(trim($t->name), ' ') }}</span>
-                                &middot; {{ (int) $t->rating }}/5
-                            </figcaption>
+                        <figure class="rounded-2xl bg-white border border-[#1A1C4B]/10 p-6 flex flex-col">
+                            <div class="flex gap-0.5 text-[#f97316]" aria-label="{{ (int) $t->rating }} out of 5">
+                                @for ($s = 1; $s <= 5; $s++)
+                                    <svg class="w-4 h-4 {{ $s <= (int) $t->rating ? 'fill-current' : 'fill-slate-200' }}" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+                                @endfor
+                            </div>
+                            <blockquote class="mt-4 text-lg font-bold leading-snug tracking-tight">&ldquo;{{ \Illuminate\Support\Str::limit($t->comment, 170) }}&rdquo;</blockquote>
+                            <figcaption class="mt-auto pt-5 text-sm font-bold">{{ \Illuminate\Support\Str::before(trim($t->name), ' ') }}</figcaption>
                         </figure>
                     @endforeach
                 </div>
@@ -456,21 +646,55 @@
         </section>
     @endif
 
-    {{-- ================= 7. FINAL CALL ================= --}}
-    <section class="bg-[#1A1C4B] text-white py-24 md:py-32">
-        <div class="max-w-7xl mx-auto px-5 sm:px-8">
-            <h2 class="font-extrabold tracking-[-0.035em] leading-[0.98] max-w-4xl" style="font-size: clamp(2.6rem, 6.5vw, 5.25rem);">
+    {{-- ================= 7. FAQ ================= --}}
+    <section id="faq" class="bg-white py-20 md:py-28 scroll-mt-16">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-10 lg:gap-16">
+            <div class="lg:col-span-4">
+                <p class="{{ $eyebrow }}">FAQs</p>
+                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">Good to know</h2>
+                <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">Common questions about laundry and dry cleaning in Kitengela.</p>
+            </div>
+
+            <div class="lg:col-span-8 border-t border-[#1A1C4B]/15" x-data="{ open: 0 }">
+                @foreach ($faqs as $i => $faq)
+                    <div class="border-b border-[#1A1C4B]/15">
+                        <h3>
+                            <button type="button" @click="open = open === {{ $i }} ? null : {{ $i }}"
+                                :aria-expanded="open === {{ $i }}" aria-controls="faq-{{ $i }}"
+                                class="w-full flex items-center justify-between gap-6 py-5 text-left">
+                                <span class="text-base sm:text-lg font-extrabold tracking-tight">{{ $faq['q'] }}</span>
+                                <span class="shrink-0 w-7 h-7 rounded-full border border-[#1A1C4B]/20 flex items-center justify-center text-lg leading-none text-[#f97316]" aria-hidden="true" x-text="open === {{ $i }} ? '−' : '+'">+</span>
+                            </button>
+                        </h3>
+                        <div id="faq-{{ $i }}" x-show="open === {{ $i }}" x-transition.opacity.duration.200ms @if ($i > 0) style="display: none;" @endif>
+                            <p class="pb-6 pr-10 text-[15px] leading-relaxed text-[#1A1C4B]/70">{{ $faq['a'] }}</p>
+                        </div>
+                    </div>
+                @endforeach
+            </div>
+        </div>
+    </section>
+
+    {{-- ================= 8. SUPPORT + FINAL CALL ================= --}}
+    <section class="bg-[#1A1C4B] text-white py-20 md:py-28">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8">
+            <p class="inline-flex items-center gap-2 text-sm font-semibold">
+                <span class="w-2 h-2 rounded-full bg-[#f97316]"></span> Pickup &amp; delivery in Kitengela
+            </p>
+
+            <h2 class="mt-5 font-extrabold tracking-[-0.035em] leading-[1] max-w-4xl" style="font-size: clamp(2.4rem, 6vw, 4.8rem);">
                 Fresh laundry is one <span class="text-[#f97316]">pickup</span> away.
             </h2>
 
-            <div class="mt-12 flex flex-wrap items-center gap-x-10 gap-y-6">
-                <a href="#pickup" class="inline-flex items-center bg-[#f97316] hover:bg-white hover:text-[#1A1C4B] text-white font-bold text-[13px] uppercase tracking-[0.12em] px-8 py-4 transition-colors">
-                    Schedule a pickup
-                </a>
-                <div class="text-sm leading-relaxed">
-                    <a href="tel:{{ $phoneTel }}" class="block text-lg font-bold hover:text-[#f97316] transition-colors">{{ $phone }}</a>
-                    <a href="mailto:{{ $email }}" class="text-white/60 hover:text-white transition-colors">{{ $email }}</a>
-                </div>
+            <div class="mt-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                <a href="#pickup" class="{{ $btnPrimary }}">Schedule a pickup</a>
+                <a href="/services" class="inline-flex items-center justify-center border-2 border-white/70 text-white hover:bg-white hover:text-[#1A1C4B] font-bold text-[13px] uppercase tracking-[0.1em] px-7 py-[14px] rounded-lg transition-colors">View services</a>
+            </div>
+
+            <div class="mt-12 pt-8 border-t border-white/15 flex flex-wrap items-center gap-x-10 gap-y-4 text-sm">
+                <p class="text-white/60">Questions? Call or write to us.</p>
+                <a href="tel:{{ $phoneTel }}" class="text-lg font-bold hover:text-[#f97316] transition-colors">{{ $phone }}</a>
+                <a href="mailto:{{ $email }}" class="text-white/70 hover:text-white transition-colors break-all">{{ $email }}</a>
             </div>
         </div>
     </section>
@@ -521,25 +745,25 @@
             get canSubmit() { return this.distanceKm !== null && !this.isOutOfZone && !this.locating; },
 
             get buttonText() {
-                if (this.locating) return 'Checking location...';
-                if (this.distanceKm === null) return 'Verify location first';
-                if (this.isOutOfZone) return 'Outside pickup zone';
+                if (this.locating) return 'Checking...';
+                if (this.distanceKm === null) return 'Verify location';
+                if (this.isOutOfZone) return 'Outside zone';
                 return 'Request pickup';
             },
             get statusText() {
                 if (this.locating) return 'Locating you...';
-                if (this.distanceKm === null) return 'Allow location to check coverage';
-                if (this.isOutOfZone) return 'Outside our ' + this.maxRadiusKm + ' km zone (' + this.distanceKm + ' km)';
-                return 'In range (' + this.distanceKm + ' km away)';
+                if (this.distanceKm === null) return 'Check coverage';
+                if (this.isOutOfZone) return 'Outside zone (' + this.distanceKm + ' km)';
+                return 'In range (' + this.distanceKm + ' km)';
             },
             get dotClass() {
                 if (this.locating) return 'bg-[#f97316] animate-pulse';
-                if (this.distanceKm === null) return 'bg-white/40';
-                return this.isOutOfZone ? 'bg-red-400' : 'bg-emerald-400';
+                if (this.distanceKm === null) return 'bg-slate-300';
+                return this.isOutOfZone ? 'bg-red-500' : 'bg-emerald-500';
             },
             get textClass() {
-                if (this.distanceKm === null) return 'text-white/70';
-                return this.isOutOfZone ? 'text-orange-200' : 'text-white';
+                if (this.distanceKm === null) return 'text-slate-500';
+                return this.isOutOfZone ? 'text-red-600' : 'text-[#1A1C4B]';
             },
 
             detect() {
