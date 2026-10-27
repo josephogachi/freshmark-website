@@ -1,12 +1,6 @@
-<x-layouts.app title="Kitengela Laundry & Dry Cleaning | Pickup & Delivery | FreshMark">
+<x-layouts.app :title="\App\Models\Setting::where('key', 'meta_title')->value('value') ?: 'Kitengela Laundry & Dry Cleaning | Pickup & Delivery | FreshMark'">
 
 @php
-    /*
-     |--------------------------------------------------------------------------
-     | Settings (CMS). Works whether `settings` is a key/value table (key, value)
-     | or a single row with one column per setting.
-     |--------------------------------------------------------------------------
-     */
     $cfgData = [];
     try {
         $cfgData = \Illuminate\Support\Facades\DB::table('settings')->pluck('value', 'key')->all();
@@ -18,9 +12,8 @@
             $cfgData = [];
         }
     }
-    $cfg = fn (string $key, $default = null) => (isset($cfgData[$key]) && $cfgData[$key] !== '') ? $cfgData[$key] : $default;
+    $cfg = fn (string $key, $default = null) => (isset($cfgData[$key]) && trim((string) $cfgData[$key]) !== '') ? $cfgData[$key] : $default;
 
-    // The CMS allows either hero heading to be left blank on purpose, so only fall back when the key is absent
     $heading1 = array_key_exists('hero_heading_1', $cfgData) ? trim((string) $cfgData['hero_heading_1']) : 'Laundry & dry cleaning';
     $heading2 = array_key_exists('hero_heading_2', $cfgData) ? trim((string) $cfgData['hero_heading_2']) : 'in Kitengela.';
     if ($heading1 === '' && $heading2 === '') {
@@ -28,6 +21,10 @@
         $heading2 = 'in Kitengela.';
     }
     $heroText = $cfg('hero_description', 'Washing, dry cleaning and ironing collected from your door, cleaned with care and tracked at every stage until it is back with you.');
+
+    $heroEyebrow  = $cfg('hero_eyebrow', 'Laundry & dry cleaning · Kitengela, Kenya');
+    $ctaPrimary   = $cfg('hero_cta_primary_text', 'Schedule a pickup');
+    $ctaSecondary = $cfg('hero_cta_secondary_text', 'View services');
 
     $phone        = (string) $cfg('contact_phone', '0729 998 509');
     $phoneDigits  = preg_replace('/\D/', '', $phone);
@@ -42,16 +39,11 @@
         return asset('storage/' . ltrim($path, '/'));
     };
 
-    // Promo popup (60 seconds after arrival, once per visit)
     $promoActive = $cfg('promo_banner_type') === 'active' && $cfg('promo_banner_image');
     $promoImage  = $promoActive ? $resolveUrl($cfg('promo_banner_image')) : null;
     $promoLink   = (string) $cfg('promo_banner_link', '/login');
 
-    /*
-     |--------------------------------------------------------------------------
-     | Services (+ starting price from pricing rules, + photos for the mosaic)
-     |--------------------------------------------------------------------------
-     */
+    /* Services (+ starting price, + photos for the mosaic) */
     $serviceRows = [];
     try {
         $ruleKey = \Illuminate\Support\Facades\Schema::hasColumn('pricing_rules', 'service_type_id') ? 'service_type_id' : 'service_id';
@@ -87,12 +79,7 @@
         ];
     }
 
-    /*
-     |--------------------------------------------------------------------------
-     | Hero mosaic: real photos only (CMS "hero_mosaic_images" + service photos & galleries).
-     | If there are few photos, branded type tiles fill the gaps so it always looks designed.
-     |--------------------------------------------------------------------------
-     */
+    /* Hero mosaic */
     $photos = [];
     foreach (preg_split('/[\r\n,]+/', (string) $cfg('hero_mosaic_images', '')) ?: [] as $p) {
         $p = trim($p);
@@ -136,17 +123,12 @@
 
     $mosaicCols = [[], [], [], []];
     foreach ($tiles as $i => $tile) $mosaicCols[$i % 4][] = $tile;
-    $mosaicSpeeds  = [46, 60, 52, 66];                       // seconds per loop (different per column)
+    $mosaicSpeeds  = [46, 60, 52, 66];
     $mosaicAspects = ['aspect-[4/5]', 'aspect-square', 'aspect-[3/4]', 'aspect-[5/4]'];
 
-    // Photo used beside "Why FreshMark" (CMS "why_image", else a service photo)
     $whyImage = $resolveUrl($cfg('why_image')) ?: ($photos[1]['src'] ?? ($photos[0]['src'] ?? null));
 
-    /*
-     |--------------------------------------------------------------------------
-     | Reviews (real ones only)
-     |--------------------------------------------------------------------------
-     */
+    /* Reviews (real ones only) */
     $ratingAvg = null;
     $ratingCount = 0;
     $testimonials = collect([]);
@@ -168,56 +150,107 @@
         \Log::error('Homepage reviews load failed: ' . $e->getMessage());
     }
 
-    // Is a customer signed in? (decides where the booking form sends them)
     $isCustomer = false;
     try { $isCustomer = auth('customer')->check(); } catch (\Throwable $e) { $isCustomer = false; }
 
-    $stats = [
-        ['value' => 2,   'label' => 'Years in business'],
-        ['value' => 500, 'label' => 'Customers served'],
-        ['value' => 900, 'label' => 'Orders completed'],
+    /* ---- Editable text blocks (CMS keys, with the previous wording as defaults) ---- */
+    $pickupTitle = $cfg('pickup_title', 'Schedule a pickup in Kitengela');
+
+    $trustHeading = $cfg('trust_heading', 'Trusted by families and businesses in Kitengela');
+    $statDefaults = [[2, 'Years in business'], [500, 'Customers served'], [900, 'Orders completed']];
+    $stats = [];
+    foreach ($statDefaults as $i => [$dv, $dl]) {
+        $n = $i + 1;
+        $stats[] = ['value' => max(0, (int) preg_replace('/\D/', '', (string) $cfg("stat_{$n}_value", $dv))), 'label' => $cfg("stat_{$n}_label", $dl)];
+    }
+
+    $svEyebrow = $cfg('services_eyebrow', 'What we clean');
+    $svHigh    = $cfg('services_heading_highlight', 'Laundry & dry cleaning');
+    $svRest    = $cfg('services_heading_rest', 'services in Kitengela');
+    $svDesc    = $cfg('services_description', 'Everything you wear or sleep on, cleaned with care and returned to your door. Starting prices shown below, with the full price list on each service page.');
+
+    $howEyebrow = $cfg('how_eyebrow', 'How it works');
+    $howH1      = $cfg('how_heading_1', 'How FreshMark');
+    $howH2      = $cfg('how_heading_2', 'works');
+    $howDesc    = $cfg('how_description', 'Four simple steps. You choose the time, we do the heavy lifting.');
+
+    $stepDefaults = [
+        ['Schedule',           'Pick a time and your address. Sign in to confirm and you are done in under a minute.',
+         '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'],
+        ['We collect',         'Our rider comes to your door in Kitengela at the time you chose.',
+         '<path d="M1 3h15v13H1zM16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>'],
+        ['We clean and press', 'Dry cleaning, washing and ironing by our team, tracked at every stage.',
+         '<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M8 6h.01M12 6h.01"/>'],
+        ['Back at your door',  'We message you the moment it is ready. Collect with your barcode or have it delivered.',
+         '<path d="M3 11l9-8 9 8v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M9 22V12h6v10"/>'],
     ];
+    $steps = [];
+    foreach ($stepDefaults as $i => [$dt, $dd, $di]) {
+        $n = $i + 1;
+        $steps[] = ['t' => $cfg("step_{$n}_title", $dt), 'd' => $cfg("step_{$n}_text", $dd), 'icon' => $di];
+    }
 
     $stages = ['Received', 'Washing', 'Drying', 'Ironing', 'Ready'];
 
-    $steps = [
-        ['t' => 'Schedule',           'd' => 'Pick a time and your address. Sign in to confirm and you are done in under a minute.',
-         'icon' => '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'],
-        ['t' => 'We collect',         'd' => 'Our rider comes to your door in Kitengela at the time you chose.',
-         'icon' => '<path d="M1 3h15v13H1zM16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>'],
-        ['t' => 'We clean and press', 'd' => 'Dry cleaning, washing and ironing by our team, tracked at every stage.',
-         'icon' => '<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M8 6h.01M12 6h.01"/>'],
-        ['t' => 'Back at your door',  'd' => 'We message you the moment it is ready. Collect with your barcode or have it delivered.',
-         'icon' => '<path d="M3 11l9-8 9 8v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M9 22V12h6v10"/>'],
+    $whyEyebrow = $cfg('why_eyebrow', 'Why FreshMark');
+    $whyH1      = $cfg('why_heading_1', '3 reasons to choose');
+    $whyH2      = $cfg('why_heading_2', 'FreshMark');
+    $whyDefaults = [
+        ['Tracked, not guessed', 'Every order moves through Received, Washing, Drying, Ironing and Ready. Follow it from your dashboard and get a message the moment it is ready.'],
+        ['Pickup and delivery in Kitengela', 'We collect from customers within 8 km of Kitengela Town. Outside the zone? Drop your garments at our store and we handle the rest.'],
+        ['Points that pay you back', 'Earn loyalty points on paid orders and redeem them once your balance reaches KES 200. Invite friends and earn bonus points when they join.'],
     ];
+    $whys = [];
+    foreach ($whyDefaults as $i => [$dt, $dd]) {
+        $n = $i + 1;
+        $whys[] = ['t' => $cfg("why_{$n}_title", $dt), 'd' => $cfg("why_{$n}_text", $dd)];
+    }
+
+    $revEyebrow = $cfg('reviews_eyebrow', 'Customer words');
+    $revHeading = $cfg('reviews_heading', 'What Kitengela says about us');
 
     $serviceNames = collect($serviceRows)->pluck('name')->map(fn ($n) => mb_strtolower($n))->implode(', ');
 
-    $faqs = [
-        ['q' => 'Do you offer laundry pickup and delivery in Kitengela?',
-         'a' => 'Yes. We collect and deliver within 8 km of Kitengela Town. Schedule a pickup online, choose a time and address, and our rider comes to your door.'],
-        ['q' => 'Which laundry and dry cleaning services do you offer?',
-         'a' => 'We offer ' . $serviceNames . '. Open the services page for the full list with starting prices and turnaround times.'],
-        ['q' => 'How can I track my laundry?',
-         'a' => 'Every order moves through Received, Washing, Drying, Ironing and Ready. Sign in to your dashboard to follow it, and we message you the moment it is ready.'],
-        ['q' => 'What if I live outside your pickup zone?',
-         'a' => 'You are welcome to drop your garments at our store in Kitengela, and we will take care of the rest.'],
-        ['q' => 'How can I pay?',
-         'a' => 'You can pay with M-Pesa, cash or card.'],
-        ['q' => 'Do you have a loyalty programme?',
-         'a' => 'Yes. You earn loyalty points on paid orders and can redeem them once your balance reaches KES 200. You also earn bonus points when friends join with your referral code.'],
+    $faqDefaults = [
+        ['Do you offer laundry pickup and delivery in Kitengela?',
+         'Yes. We collect and deliver within 8 km of Kitengela Town. Schedule a pickup online, choose a time and address, and our rider comes to your door.'],
+        ['Which laundry and dry cleaning services do you offer?',
+         'We offer ' . $serviceNames . '. Open the services page for the full list with starting prices and turnaround times.'],
+        ['How can I track my laundry?',
+         'Every order moves through Received, Washing, Drying, Ironing and Ready. Sign in to your dashboard to follow it, and we message you the moment it is ready.'],
+        ['What if I live outside your pickup zone?',
+         'You are welcome to drop your garments at our store in Kitengela, and we will take care of the rest.'],
+        ['How can I pay?',
+         'You can pay with M-Pesa, cash or card.'],
+        ['Do you have a loyalty programme?',
+         'Yes. You earn loyalty points on paid orders and can redeem them once your balance reaches KES 200. You also earn bonus points when friends join with your referral code.'],
     ];
+    $faqs = [];
+    foreach ($faqDefaults as $i => [$dq, $da]) {
+        $n = $i + 1;
+        $faqs[] = ['q' => $cfg("faq_{$n}_q", $dq), 'a' => $cfg("faq_{$n}_a", $da)];
+    }
+    $faqEyebrow = $cfg('faq_eyebrow', 'FAQs');
+    $faqHeading = $cfg('faq_heading', 'Good to know');
+    $faqDesc    = $cfg('faq_description', 'Common questions about laundry and dry cleaning in Kitengela.');
 
-    /*
-     |--------------------------------------------------------------------------
-     | SEO
-     |--------------------------------------------------------------------------
-     */
-    $metaTitle = 'Kitengela Laundry & Dry Cleaning | Pickup & Delivery | FreshMark';
-    $metaDescription = 'FreshMark Dry Cleaners offers laundry, dry cleaning, ironing and duvet cleaning in Kitengela, with pickup and delivery to your door and live order tracking.';
-    $ogImage = $photos[0]['src'] ?? null;
+    $ctaBadge  = $cfg('cta_badge', 'Pickup & delivery in Kitengela');
+    $ctaBefore = $cfg('cta_heading_before', 'Fresh laundry is one');
+    $ctaHigh   = $cfg('cta_heading_highlight', 'pickup');
+    $ctaAfter  = $cfg('cta_heading_after', 'away.');
+    $ctaSupport = $cfg('cta_support_text', 'Questions? Call or write to us.');
 
-    $sameAs = array_values(array_filter([$cfg('facebook_url'), $cfg('instagram_url'), $cfg('tiktok_url'), $cfg('twitter_url')]));
+    /* SEO */
+    $metaTitle = $cfg('meta_title', 'Kitengela Laundry & Dry Cleaning | Pickup & Delivery | FreshMark');
+    $metaDescription = $cfg('meta_description', 'FreshMark Dry Cleaners offers laundry, dry cleaning, ironing and duvet cleaning in Kitengela, with pickup and delivery to your door and live order tracking.');
+    $ogImage = $resolveUrl($cfg('og_image')) ?: ($photos[0]['src'] ?? null);
+
+    $sameAs = array_values(array_filter([
+        $cfg('social_facebook', $cfg('facebook_url')),
+        $cfg('social_instagram', $cfg('instagram_url')),
+        $cfg('social_tiktok', $cfg('tiktok_url')),
+        $cfg('social_x', $cfg('twitter_url')),
+    ]));
 
     $localBusiness = [
         '@context'    => 'https://schema.org',
@@ -262,7 +295,6 @@
     $btnOutline = 'inline-flex items-center justify-center border-2 border-[#1A1C4B] text-[#1A1C4B] hover:bg-[#1A1C4B] hover:text-white font-bold text-[13px] uppercase tracking-[0.1em] px-7 py-[14px] rounded-lg transition-colors';
 @endphp
 
-{{-- SEO tags. Rendered in <head> by the layout's {{ $head ?? '' }} output (see notes). --}}
 <x-slot name="head">
     <meta name="description" content="{{ $metaDescription }}">
     <meta name="robots" content="index, follow, max-image-preview:large">
@@ -289,7 +321,6 @@
 <style>
     [x-cloak] { display: none !important; }
 
-    /* ---- Continuous photo mosaic ---- */
     .fm-fade {
         -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 88%, transparent 100%);
                 mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 88%, transparent 100%);
@@ -300,7 +331,6 @@
     @keyframes fmUp   { from { transform: translateY(0); }    to { transform: translateY(-50%); } }
     @keyframes fmDown { from { transform: translateY(-50%); } to { transform: translateY(0); } }
 
-    /* ---- Tracked-stages strip (10s loop, 2s per stage) ---- */
     .fm-stage-dot   { background: rgba(26, 28, 75, 0.25); }
     .fm-stage-label { opacity: 0.45; }
     .fm-stage       { --i: 0; }
@@ -343,7 +373,7 @@
     {{-- ================= 1. HERO ================= --}}
     <section class="relative bg-white pt-12 sm:pt-16 lg:pt-20">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 text-center">
-            <p class="{{ $eyebrow }}">Laundry &amp; dry cleaning &middot; Kitengela, Kenya</p>
+            <p class="{{ $eyebrow }}">{{ $heroEyebrow }}</p>
 
             <h1 class="mt-5 font-extrabold tracking-[-0.035em] leading-[1]" style="font-size: clamp(2.5rem, 7.2vw, 5.6rem);">
                 @if ($heading1 !== '')<span class="block">{{ $heading1 }}</span>@endif
@@ -353,8 +383,8 @@
             <p class="mt-6 mx-auto max-w-2xl text-base sm:text-lg leading-relaxed text-[#1A1C4B]/70">{{ $heroText }}</p>
 
             <div class="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3">
-                <a href="#pickup" class="{{ $btnPrimary }}">Schedule a pickup</a>
-                <a href="#services" class="{{ $btnOutline }}">View services</a>
+                <a href="#pickup" class="{{ $btnPrimary }}">{{ $ctaPrimary }}</a>
+                <a href="#services" class="{{ $btnOutline }}">{{ $ctaSecondary }}</a>
             </div>
 
             @if ($ratingAvg)
@@ -395,14 +425,14 @@
             </div>
         </div>
 
-        {{-- Pickup booking bar (overlaps the mosaic) --}}
+        {{-- Pickup booking bar --}}
         <div id="pickup" x-data="bookingWidget()" class="relative z-10 max-w-5xl mx-auto px-5 sm:px-8 -mt-8 sm:-mt-10 pb-16 sm:pb-20 scroll-mt-24">
             <div class="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 shadow-[0_24px_60px_-24px_rgba(26,28,75,0.35)]">
 
                 <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pb-4 mb-5 border-b border-dashed border-[#1A1C4B]/20">
                     <div>
                         <p class="{{ $eyebrow }}">Pickup request</p>
-                        <h2 class="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight">Schedule a pickup in Kitengela</h2>
+                        <h2 class="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight">{{ $pickupTitle }}</h2>
                     </div>
                     <p class="inline-flex items-center gap-2 text-xs font-semibold text-[#1A1C4B]/60">
                         <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -458,7 +488,7 @@
     {{-- ================= 2. TRUST NUMBERS ================= --}}
     <section class="bg-[#FAF8F5] border-y border-[#1A1C4B]/10">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 py-10 sm:py-12">
-            <h2 class="text-center text-lg sm:text-xl font-extrabold tracking-tight">Trusted by families and businesses in Kitengela</h2>
+            <h2 class="text-center text-lg sm:text-xl font-extrabold tracking-tight">{{ $trustHeading }}</h2>
             <dl class="mt-8 grid grid-cols-3 gap-4 text-center">
                 @foreach ($stats as $stat)
                     <div>
@@ -477,11 +507,11 @@
         <div class="max-w-6xl mx-auto px-5 sm:px-8">
             <div class="flex flex-wrap items-end justify-between gap-6">
                 <div class="max-w-2xl">
-                    <p class="{{ $eyebrow }}">What we clean</p>
+                    <p class="{{ $eyebrow }}">{{ $svEyebrow }}</p>
                     <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">
-                        <span class="text-[#f97316]">Laundry &amp; dry cleaning</span> services in Kitengela
+                        <span class="text-[#f97316]">{{ $svHigh }}</span> {{ $svRest }}
                     </h2>
-                    <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">Everything you wear or sleep on, cleaned with care and returned to your door. Starting prices shown below, with the full price list on each service page.</p>
+                    <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">{{ $svDesc }}</p>
                 </div>
                 <a href="/services" class="text-sm font-bold border-b-2 border-[#1A1C4B] hover:border-[#f97316] hover:text-[#f97316] transition-colors pb-0.5">All services &amp; prices</a>
             </div>
@@ -525,7 +555,7 @@
             </ul>
 
             <div class="mt-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <a href="#pickup" class="{{ $btnPrimary }}">Schedule a pickup</a>
+                <a href="#pickup" class="{{ $btnPrimary }}">{{ $ctaPrimary }}</a>
                 <a href="/services" class="{{ $btnOutline }}">View all services</a>
             </div>
         </div>
@@ -535,11 +565,11 @@
     <section id="how" class="bg-[#FAF8F5] py-20 md:py-28 scroll-mt-16">
         <div class="max-w-6xl mx-auto px-5 sm:px-8">
             <div class="max-w-2xl">
-                <p class="{{ $eyebrow }}">How it works</p>
+                <p class="{{ $eyebrow }}">{{ $howEyebrow }}</p>
                 <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">
-                    How FreshMark <em class="text-[#f97316]">works</em>
+                    {{ $howH1 }} <em class="text-[#f97316]">{{ $howH2 }}</em>
                 </h2>
-                <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">Four simple steps. You choose the time, we do the heavy lifting.</p>
+                <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">{{ $howDesc }}</p>
             </div>
 
             <ol class="relative mt-14 grid gap-10 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
@@ -583,27 +613,21 @@
     <section class="bg-white py-20 md:py-28">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <div>
-                <p class="{{ $eyebrow }}">Why FreshMark</p>
+                <p class="{{ $eyebrow }}">{{ $whyEyebrow }}</p>
                 <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">
-                    3 reasons to choose <em class="text-[#f97316]">FreshMark</em>
+                    {{ $whyH1 }} <em class="text-[#f97316]">{{ $whyH2 }}</em>
                 </h2>
 
                 <div class="mt-10 space-y-8">
-                    <div>
-                        <h3 class="text-lg font-extrabold tracking-tight text-[#f97316]">1. Tracked, not guessed</h3>
-                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">Every order moves through Received, Washing, Drying, Ironing and Ready. Follow it from your dashboard and get a message the moment it is ready.</p>
-                    </div>
-                    <div>
-                        <h3 class="text-lg font-extrabold tracking-tight">2. Pickup and delivery in Kitengela</h3>
-                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">We collect from customers within 8 km of Kitengela Town. Outside the zone? Drop your garments at our store and we handle the rest.</p>
-                    </div>
-                    <div>
-                        <h3 class="text-lg font-extrabold tracking-tight">3. Points that pay you back</h3>
-                        <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">Earn loyalty points on paid orders and redeem them once your balance reaches KES 200. Invite friends and earn bonus points when they join.</p>
-                    </div>
+                    @foreach ($whys as $i => $why)
+                        <div>
+                            <h3 class="text-lg font-extrabold tracking-tight {{ $i === 0 ? 'text-[#f97316]' : '' }}">{{ $i + 1 }}. {{ $why['t'] }}</h3>
+                            <p class="mt-2 text-[15px] leading-relaxed text-[#1A1C4B]/70">{{ $why['d'] }}</p>
+                        </div>
+                    @endforeach
                 </div>
 
-                <a href="#pickup" class="{{ $btnPrimary }} mt-10">Schedule a pickup</a>
+                <a href="#pickup" class="{{ $btnPrimary }} mt-10">{{ $ctaPrimary }}</a>
             </div>
 
             @if ($whyImage)
@@ -626,8 +650,8 @@
     @if ($testimonials->isNotEmpty())
         <section class="bg-[#FAF8F5] py-20 md:py-28">
             <div class="max-w-6xl mx-auto px-5 sm:px-8">
-                <p class="{{ $eyebrow }}">Customer words</p>
-                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">What Kitengela says about us</h2>
+                <p class="{{ $eyebrow }}">{{ $revEyebrow }}</p>
+                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">{{ $revHeading }}</h2>
 
                 <div class="mt-12 grid md:grid-cols-3 gap-6">
                     @foreach ($testimonials as $t)
@@ -650,9 +674,9 @@
     <section id="faq" class="bg-white py-20 md:py-28 scroll-mt-16">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-10 lg:gap-16">
             <div class="lg:col-span-4">
-                <p class="{{ $eyebrow }}">FAQs</p>
-                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">Good to know</h2>
-                <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">Common questions about laundry and dry cleaning in Kitengela.</p>
+                <p class="{{ $eyebrow }}">{{ $faqEyebrow }}</p>
+                <h2 class="mt-3 font-extrabold tracking-[-0.03em] leading-[1.05]" style="{{ $h2Style }}">{{ $faqHeading }}</h2>
+                <p class="mt-4 text-base leading-relaxed text-[#1A1C4B]/65">{{ $faqDesc }}</p>
             </div>
 
             <div class="lg:col-span-8 border-t border-[#1A1C4B]/15" x-data="{ open: 0 }">
@@ -679,20 +703,20 @@
     <section class="bg-[#1A1C4B] text-white py-20 md:py-28">
         <div class="max-w-6xl mx-auto px-5 sm:px-8">
             <p class="inline-flex items-center gap-2 text-sm font-semibold">
-                <span class="w-2 h-2 rounded-full bg-[#f97316]"></span> Pickup &amp; delivery in Kitengela
+                <span class="w-2 h-2 rounded-full bg-[#f97316]"></span> {{ $ctaBadge }}
             </p>
 
             <h2 class="mt-5 font-extrabold tracking-[-0.035em] leading-[1] max-w-4xl" style="font-size: clamp(2.4rem, 6vw, 4.8rem);">
-                Fresh laundry is one <span class="text-[#f97316]">pickup</span> away.
+                {{ $ctaBefore }} <span class="text-[#f97316]">{{ $ctaHigh }}</span> {{ $ctaAfter }}
             </h2>
 
             <div class="mt-10 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <a href="#pickup" class="{{ $btnPrimary }}">Schedule a pickup</a>
-                <a href="/services" class="inline-flex items-center justify-center border-2 border-white/70 text-white hover:bg-white hover:text-[#1A1C4B] font-bold text-[13px] uppercase tracking-[0.1em] px-7 py-[14px] rounded-lg transition-colors">View services</a>
+                <a href="#pickup" class="{{ $btnPrimary }}">{{ $ctaPrimary }}</a>
+                <a href="/services" class="inline-flex items-center justify-center border-2 border-white/70 text-white hover:bg-white hover:text-[#1A1C4B] font-bold text-[13px] uppercase tracking-[0.1em] px-7 py-[14px] rounded-lg transition-colors">{{ $ctaSecondary }}</a>
             </div>
 
             <div class="mt-12 pt-8 border-t border-white/15 flex flex-wrap items-center gap-x-10 gap-y-4 text-sm">
-                <p class="text-white/60">Questions? Call or write to us.</p>
+                <p class="text-white/60">{{ $ctaSupport }}</p>
                 <a href="tel:{{ $phoneTel }}" class="text-lg font-bold hover:text-[#f97316] transition-colors">{{ $phone }}</a>
                 <a href="mailto:{{ $email }}" class="text-white/70 hover:text-white transition-colors break-all">{{ $email }}</a>
             </div>
@@ -703,7 +727,6 @@
 <script>
     document.addEventListener('alpine:init', () => {
 
-        // ---- Promo popup: once per visit, after 60 seconds ----
         Alpine.data('promoModal', () => ({
             show: false,
             init() {
@@ -717,7 +740,6 @@
             }
         }));
 
-        // ---- Pickup booking (geofenced) ----
         Alpine.data('bookingWidget', () => ({
             // Keep these in step with the server check in OrderController::storeOnlineOrder (8 km)
             maxRadiusKm: 8,
@@ -781,7 +803,6 @@
                         this.userLat = pos.coords.latitude;
                         this.userLng = pos.coords.longitude;
 
-                        // Haversine distance to the shop
                         const R = 6371;
                         const rad = (d) => d * Math.PI / 180;
                         const dLat = rad(this.userLat - this.shopLat);
@@ -823,13 +844,11 @@
                     return;
                 }
 
-                // Guests sign in first; the login page sends them on to this URL afterwards
                 try { sessionStorage.setItem('freshmark_after_login', target); } catch (e) { /* storage blocked */ }
                 window.location.href = '/login?next=' + encodeURIComponent(target);
             }
         }));
 
-        // ---- Count-up numbers (start when scrolled into view) ----
         Alpine.data('animatedNumber', (endValue) => ({
             value: endValue,
             init() {

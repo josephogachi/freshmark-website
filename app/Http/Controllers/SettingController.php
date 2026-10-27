@@ -6,7 +6,6 @@ use App\Models\Setting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 
 class SettingController extends Controller
 {
@@ -32,7 +31,11 @@ class SettingController extends Controller
         'about_gallery_file_2' => 'about_gallery_url_2',
         'about_gallery_file_3' => 'about_gallery_url_3',
         'about_gallery_file_4' => 'about_gallery_url_4',
+        'og_image_file'        => 'og_image',
     ];
+
+    /** Upload fields that accept documents instead of images. */
+    private const DOC_FIELDS = ['company_profile_file', 'terms_document_file'];
 
     /**
      * Public endpoint: all settings as a simple key-value object.
@@ -51,15 +54,13 @@ class SettingController extends Controller
     public function update(Request $request)
     {
         // When a request is bigger than PHP's post_max_size, PHP throws the whole body away.
-        // Say so clearly instead of reporting a "successful" save that changed nothing.
         if ($request->isMethod('post') && empty($request->all()) && (int) $request->server('CONTENT_LENGTH') > 0) {
             return response()->json([
                 'message' => 'The upload is larger than the server allows. Try fewer or smaller photos.',
             ], 413);
         }
 
-        // Validate BEFORE the try/catch so problems come back as normal 422 responses
-        // (a ValidationException is an Exception and would otherwise be reported as a 500).
+        // Validate BEFORE the try/catch so problems come back as normal 422 responses.
         $request->validate($this->rules(), $this->messages());
 
         try {
@@ -68,12 +69,11 @@ class SettingController extends Controller
                 'hero_mosaic_manifest',
                 'hero_mosaic_files',
                 self::MOSAIC_KEY,
-                'hero_media_file',
             ]);
 
             // 1. Plain text / select / textarea fields
             foreach ($request->except($skipKeys) as $key => $value) {
-                if (str_ends_with((string) $key, '_file') || ! is_scalar($value) && $value !== null) {
+                if (str_ends_with((string) $key, '_file') || (! is_scalar($value) && $value !== null)) {
                     continue;
                 }
 
@@ -86,7 +86,7 @@ class SettingController extends Controller
                 Setting::updateOrCreate(['key' => $key], ['value' => $value]);
             }
 
-            // 2. Single-file uploads (logo, popup, gallery, documents, "why" photo ...)
+            // 2. Single-file uploads (logo, hero media, popup, gallery, documents, "why" photo ...)
             foreach (self::FILE_MAP as $fileKey => $dbKey) {
                 if (! $request->hasFile($fileKey)) {
                     continue;
@@ -131,8 +131,7 @@ class SettingController extends Controller
     /**
      * The page sends the final order as JSON: [{"u": "<existing image address>"}, {"f": 0}, ...]
      * where {"f": n} points at the n-th uploaded file in hero_mosaic_files[].
-     * Returns the final list of image addresses, or null when the field was not sent at all
-     * (so a save from another tab can never wipe the photos).
+     * Returns the final list of image addresses, or null when the field was not sent at all.
      */
     private function buildMosaicList(Request $request): ?array
     {
@@ -226,16 +225,18 @@ class SettingController extends Controller
     {
         $image = 'nullable|image|mimes:jpg,jpeg,png,webp,gif|max:5120';   // up to 5 MB, no SVG (scripts can hide in SVGs)
         $doc   = 'nullable|file|mimes:pdf,doc,docx|max:10240';            // up to 10 MB
+        $media = 'nullable|file|mimes:jpg,jpeg,png,webp,gif,mp4,webm|max:20480'; // hero: image or short video, up to 20 MB
 
         $rules = [
-            'hero_mosaic_manifest'  => 'nullable|string|max:20000',
-            'hero_mosaic_files'     => 'nullable|array|max:' . self::MOSAIC_MAX,
-            'hero_mosaic_files.*'   => 'image|mimes:jpg,jpeg,png,webp,gif|max:5120',
-            'hero_media_file'       => $image,
+            'hero_mosaic_manifest' => 'nullable|string|max:20000',
+            'hero_mosaic_files'    => 'nullable|array|max:' . self::MOSAIC_MAX,
+            'hero_mosaic_files.*'  => 'image|mimes:jpg,jpeg,png,webp,gif|max:5120',
         ];
 
         foreach (array_keys(self::FILE_MAP) as $field) {
-            $rules[$field] = str_contains($field, 'profile') || str_contains($field, 'terms') ? $doc : $image;
+            $rules[$field] = in_array($field, self::DOC_FIELDS, true)
+                ? $doc
+                : ($field === 'hero_media_file' ? $media : $image);
         }
 
         return $rules;
@@ -246,8 +247,8 @@ class SettingController extends Controller
         $messages = [];
 
         $imageFields = array_merge(
-            array_filter(array_keys(self::FILE_MAP), fn ($f) => ! str_contains($f, 'profile') && ! str_contains($f, 'terms')),
-            ['hero_media_file', 'hero_mosaic_files.*']
+            array_filter(array_keys(self::FILE_MAP), fn ($f) => ! in_array($f, self::DOC_FIELDS, true) && $f !== 'hero_media_file'),
+            ['hero_mosaic_files.*']
         );
 
         foreach ($imageFields as $field) {
@@ -257,7 +258,11 @@ class SettingController extends Controller
             $messages["{$field}.uploaded"] = 'The image could not be uploaded. It may be larger than your server allows (upload_max_filesize in php.ini).';
         }
 
-        foreach (['company_profile_file', 'terms_document_file'] as $field) {
+        $messages['hero_media_file.mimes']    = 'Hero media must be JPG, PNG, WebP, GIF, MP4 or WebM.';
+        $messages['hero_media_file.max']      = 'That hero file is too large. The limit is 20 MB.';
+        $messages['hero_media_file.uploaded'] = 'The hero file could not be uploaded. It may be larger than your server allows (upload_max_filesize / post_max_size in php.ini).';
+
+        foreach (self::DOC_FIELDS as $field) {
             $messages["{$field}.mimes"]    = 'Documents must be PDF, DOC or DOCX files.';
             $messages["{$field}.max"]      = 'That document is too large. Documents can be up to 10 MB.';
             $messages["{$field}.uploaded"] = 'The document could not be uploaded. It may be larger than your server allows (upload_max_filesize in php.ini).';
