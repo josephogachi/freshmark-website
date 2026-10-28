@@ -26,15 +26,27 @@ class CustomerAuthController extends Controller
         return Auth::guard(self::GUARD);
     }
 
+    /** The signed-in customer (never the staff user). */
+    private function currentCustomer(): ?Customer
+    {
+        return $this->guard()->user();
+    }
+
+    /** Remove API tokens, only if the model uses them (Sanctum's HasApiTokens). */
+    private function revokeTokens(Customer $customer): void
+    {
+        if (method_exists($customer, 'tokens')) {
+            $customer->tokens()->delete();
+        }
+    }
+
     /**
      * Standardize phone number format (e.g., convert +2547... or 2547... or 07... to 07...)
      */
     private function formatPhone($phone)
     {
-        // Remove all non-numeric characters (spaces, dashes, plus signs)
         $cleanPhone = preg_replace('/[^0-9]/', '', (string) $phone);
 
-        // If it starts with 254, replace it with 0
         if (str_starts_with($cleanPhone, '254')) {
             $cleanPhone = '0' . substr($cleanPhone, 3);
         }
@@ -59,11 +71,17 @@ class CustomerAuthController extends Controller
 
     /**
      * Start the customer session safely (regenerating the ID prevents session fixation).
+     * The routes must run through the "web" middleware group so a session exists.
      */
     private function startSession(Request $request, Customer $customer): void
     {
         $this->guard()->login($customer);
-        $request->session()->regenerate();
+
+        if ($request->hasSession()) {
+            $request->session()->regenerate();
+        } else {
+            Log::warning('Customer login ran without a session. Put the customer auth routes inside Route::middleware("web").');
+        }
     }
 
     /**
@@ -71,14 +89,12 @@ class CustomerAuthController extends Controller
      */
     public function register(Request $request)
     {
-        // Throttle sign-ups per IP (stops bulk fake accounts / referral-bonus farming)
         $ipKey = 'customer-register|' . $request->ip();
         if (RateLimiter::tooManyAttempts($ipKey, 10)) {
             return response()->json(['message' => 'Too many sign-up attempts. Please try again later.'], 429);
         }
         RateLimiter::hit($ipKey, 3600);
 
-        // 1. Strict Validation
         $request->validate([
             'name' => 'required|string|max:100',
             'phone' => 'required|string|max:20',
@@ -96,13 +112,11 @@ class CustomerAuthController extends Controller
             ], 422);
         }
 
-        // Ensure unique formatted phone
         if (Customer::where('phone', $formattedPhone)->exists()) {
             return response()->json(['message' => 'The phone number has already been taken.'], 422);
         }
 
         try {
-            // 2. Create the customer with a unique referral code
             $customer = Customer::create([
                 'name' => strip_tags($request->name),
                 'phone' => $formattedPhone,
@@ -112,7 +126,6 @@ class CustomerAuthController extends Controller
                 'loyalty_balance' => 0,
             ]);
 
-            // 3. Process referral reward safely
             $friendCode = strtoupper(trim((string) $request->friend_referral_code));
             if ($friendCode !== '') {
                 $referrer = Customer::where('referral_code', $friendCode)->first();
@@ -121,7 +134,6 @@ class CustomerAuthController extends Controller
                 }
             }
 
-            // 4. Start the customer web session (HttpOnly cookie - no token is handed to JavaScript)
             $this->startSession($request, $customer);
 
             return response()->json([
@@ -130,7 +142,6 @@ class CustomerAuthController extends Controller
             ], 201);
 
         } catch (\Illuminate\Database\QueryException $e) {
-            // Duplicate phone/email that slipped past the checks (race condition)
             if (in_array((string) $e->getCode(), ['23000', '23505'], true)) {
                 return response()->json(['message' => 'The phone number or email has already been taken.'], 422);
             }
@@ -154,7 +165,6 @@ class CustomerAuthController extends Controller
 
         $formattedPhone = $this->formatPhone($request->phone);
 
-        // 1. Rate limiting: per phone+IP (guessing one account) and per IP (spraying many accounts)
         $throttleKey = 'customer-login|' . Str::transliterate($formattedPhone . '|' . $request->ip());
         $ipKey = 'customer-login-ip|' . $request->ip();
 
@@ -165,9 +175,8 @@ class CustomerAuthController extends Controller
             ], 429);
         }
 
-        // 2. Fetch customer & verify password.
-        //    A hash is computed even when the phone is unknown, so response time doesn't reveal
-        //    which phone numbers have accounts.
+        // A hash is computed even when the phone is unknown, so response time doesn't reveal
+        // which phone numbers have accounts.
         $customer = Customer::where('phone', $formattedPhone)->first();
         $passwordOk = $customer
             ? Hash::check($request->password, (string) $customer->password)
@@ -184,12 +193,10 @@ class CustomerAuthController extends Controller
 
         RateLimiter::clear($throttleKey);
 
-        // 3. Upgrade the stored hash if the hashing settings have become stronger
         if (Hash::needsRehash($customer->password)) {
             $customer->forceFill(['password' => Hash::make($request->password)])->save();
         }
 
-        // 4. Start the customer web session (HttpOnly cookie - no token is handed to JavaScript)
         $this->startSession($request, $customer);
 
         return response()->json([
@@ -203,17 +210,18 @@ class CustomerAuthController extends Controller
      */
     public function logout(Request $request)
     {
-        $customer = $this->guard()->user();
+        $customer = $this->currentCustomer();
 
-        // Revoke any API tokens this customer may still have
         if ($customer) {
-            $customer->tokens()->delete();
+            $this->revokeTokens($customer);
         }
 
-        // Destroy the customer session
         $this->guard()->logout();
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
+
+        if ($request->hasSession()) {
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return response()->json(['message' => 'Logged out successfully']);
     }
@@ -223,8 +231,14 @@ class CustomerAuthController extends Controller
      */
     public function me(Request $request)
     {
+        $customer = $this->currentCustomer();
+
+        if (! $customer) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
         // Hidden fields (password, remember_token, google_id) are stripped by the model
-        return response()->json($request->user());
+        return response()->json($customer);
     }
 
     /**
@@ -233,7 +247,7 @@ class CustomerAuthController extends Controller
      */
     public function updateProfile(Request $request)
     {
-        $customer = $request->user();
+        $customer = $this->currentCustomer();
 
         if (! $customer) {
             return response()->json(['message' => 'Unauthorized'], 401);
@@ -275,13 +289,12 @@ class CustomerAuthController extends Controller
             }
         }
 
-        // Changing the password requires the current one
         if (! empty($validated['password'])) {
             if (! Hash::check((string) ($validated['current_password'] ?? ''), (string) $customer->password)) {
                 throw ValidationException::withMessages(['current_password' => ['Your current password is incorrect.']]);
             }
             $changes['password'] = Hash::make($validated['password']);
-            $customer->tokens()->delete();
+            $this->revokeTokens($customer);
         }
 
         if ($changes) {
@@ -324,7 +337,7 @@ class CustomerAuthController extends Controller
      */
     public function resendVerification(Request $request)
     {
-        $customer = $request->user();
+        $customer = $this->currentCustomer();
 
         if (! $customer) {
             return response()->json(['message' => 'Unauthorized'], 401);
@@ -351,7 +364,8 @@ class CustomerAuthController extends Controller
 
     public function redirectToGoogle()
     {
-        // Stateful flow: Socialite checks the "state" value, which blocks login-CSRF attacks
+        // Stateful flow: Socialite checks the "state" value, which blocks login-CSRF attacks.
+        // This route must run through the "web" middleware group.
         return Socialite::driver('google')->redirect();
     }
 
@@ -363,7 +377,6 @@ class CustomerAuthController extends Controller
             $email = strtolower((string) $googleUser->getEmail());
             $emailVerifiedByGoogle = (bool) ($googleUser->user['email_verified'] ?? false);
 
-            // Only trust an email address that Google itself has verified
             if ($email === '' || ! $emailVerifiedByGoogle) {
                 return redirect('/login?error=google_email_unverified');
             }
@@ -374,8 +387,8 @@ class CustomerAuthController extends Controller
                 $customer = Customer::where('email', $email)->first();
 
                 if ($customer) {
-                    // Link Google to the existing account. If that account's email was never verified,
-                    // someone else may have pre-registered it, so their password is invalidated.
+                    // If that account's email was never verified, someone else may have
+                    // pre-registered it, so their password is invalidated.
                     $update = [
                         'google_id' => $googleUser->getId(),
                         'avatar' => $googleUser->getAvatar(),
@@ -384,7 +397,7 @@ class CustomerAuthController extends Controller
 
                     if (! $customer->email_verified_at) {
                         $update['password'] = Hash::make(Str::random(40));
-                        $customer->tokens()->delete();
+                        $this->revokeTokens($customer);
                     }
 
                     $customer->forceFill($update)->save();
