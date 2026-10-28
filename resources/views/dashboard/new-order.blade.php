@@ -23,6 +23,10 @@
     $loyaltyPoints = (float) ($customer->loyalty_balance ?? 0);
     $isVerified = !empty($customer->email_verified_at) || empty($customer->email);
 
+    // Pickup-zone rule. Turn off with PICKUP_GEOFENCE=false in .env (testing only).
+    $geofence = (bool) config('freshmark.pickup_geofence', true);
+    $maxRadiusKm = 15;
+
     $card = 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg';
     $label = 'block text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2';
     $field = 'w-full border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 rounded-md px-3 py-2.5 text-sm text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-slate-400 focus:border-slate-400 transition-colors placeholder:text-slate-400';
@@ -42,6 +46,13 @@
                 Back to dashboard
             </a>
         </header>
+
+        @unless ($geofence)
+            <div class="flex items-center gap-2 border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-4 py-2.5 text-sm text-amber-800 dark:text-amber-300">
+                <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
+                <span><strong class="font-semibold">Testing mode:</strong> orders are accepted from any location. Set <code class="font-mono text-xs">PICKUP_GEOFENCE=true</code> in .env to restore the pickup zone.</span>
+            </div>
+        @endunless
 
         @unless ($isVerified)
             <div class="border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 rounded-lg px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
@@ -177,7 +188,7 @@
         <div class="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 shadow-xl w-full max-w-sm p-6 text-center">
             <h2 class="text-base font-semibold text-slate-900 dark:text-white">Outside our service area</h2>
             <p class="text-sm text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">
-                We offer pickup and delivery within <strong class="text-slate-800 dark:text-slate-200">{{ '15' }}km</strong> of Kitengela Town. Your current location is outside this area, but you're always welcome to drop your garments at our store.
+                We offer pickup and delivery within <strong class="text-slate-800 dark:text-slate-200">{{ $maxRadiusKm }}km</strong> of Kitengela Town. Your current location is outside this area, but you're always welcome to drop your garments at our store.
             </p>
             <button type="button" onclick="closeModal('outOfZoneModal')" class="mt-6 w-full border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-sm font-medium py-2.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Understood</button>
         </div>
@@ -202,9 +213,11 @@
     // ---------- Config ----------
     const STORE_LAT = -1.5818;
     const STORE_LNG = 36.9614;
-    const MAX_RADIUS_KM = 15;
+    const MAX_RADIUS_KM = @json($maxRadiusKm);
     const LOYALTY_BALANCE = @json($loyaltyPoints);
     const CAN_ORDER = @json($isVerified);
+    // false = testing mode (PICKUP_GEOFENCE=false in .env): location never blocks an order
+    const GEOFENCE = @json($geofence);
 
     // ---------- State ----------
     let cart = [];
@@ -255,6 +268,19 @@
         document.getElementById('pickupTime').min = now.toISOString().slice(0, 16);
     })();
 
+    // Pre-fill from the homepage booking bar (?date=...&address=...)
+    (function prefillFromHomepage() {
+        const q = new URLSearchParams(window.location.search);
+        const date = q.get('date');
+        const address = q.get('address');
+        if (date && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(date)) {
+            document.getElementById('pickupTime').value = date.slice(0, 16);
+        }
+        if (address) {
+            document.getElementById('pickupAddress').value = address.slice(0, 255);
+        }
+    })();
+
     // ---------- Distance (Haversine) ----------
     function calculateDistance(lat1, lon1, lat2, lon2) {
         const R = 6371;
@@ -283,7 +309,9 @@
         updateCartUI();
 
         if (!('geolocation' in navigator)) {
-            setLocationStatus('red', 'Location is not supported on this device.', false);
+            setLocationStatus(GEOFENCE ? 'red' : 'amber',
+                GEOFENCE ? 'Location is not supported on this device.' : 'Location is not supported here. Testing mode: you can still order.',
+                false);
             return;
         }
 
@@ -292,21 +320,30 @@
                 userLat = position.coords.latitude;
                 userLng = position.coords.longitude;
                 const distance = calculateDistance(STORE_LAT, STORE_LNG, userLat, userLng);
+                const km = distance.toFixed(1);
 
                 if (distance <= MAX_RADIUS_KM) {
                     isWithinZone = true;
                     setLocationStatus('green', 'Location verified: you are inside our service area.', false);
                 } else {
                     isWithinZone = false;
-                    setLocationStatus('red', 'You are outside our ' + MAX_RADIUS_KM + 'km pickup radius.', true);
-                    document.getElementById('outOfZoneWarning').classList.remove('hidden');
-                    openModal('outOfZoneModal');
+                    if (GEOFENCE) {
+                        setLocationStatus('red', 'You are outside our ' + MAX_RADIUS_KM + 'km pickup radius.', true);
+                        document.getElementById('outOfZoneWarning').classList.remove('hidden');
+                        openModal('outOfZoneModal');
+                    } else {
+                        setLocationStatus('amber', 'Outside the ' + MAX_RADIUS_KM + 'km zone (' + km + ' km). Allowed in testing mode.', true);
+                    }
                 }
                 updateCartUI();
             },
             () => {
                 isWithinZone = null;
-                setLocationStatus('red', 'Location access is off. Enable it in your browser to verify your pickup area.', true);
+                if (GEOFENCE) {
+                    setLocationStatus('red', 'Location access is off. Enable it in your browser to verify your pickup area.', true);
+                } else {
+                    setLocationStatus('amber', 'Location is off. Testing mode: you can still order.', true);
+                }
                 updateCartUI();
             },
             { enableHighAccuracy: true, timeout: 10000 }
@@ -387,7 +424,9 @@
         empty.classList.toggle('hidden', cart.length > 0);
         list.classList.toggle('hidden', cart.length === 0);
 
-        submitBtn.disabled = submitting || !CAN_ORDER || cart.length === 0 || isWithinZone === false;
+        // Only the pickup zone rule is switched off in testing mode; the other checks stay
+        const blockedByZone = GEOFENCE && isWithinZone === false;
+        submitBtn.disabled = submitting || !CAN_ORDER || cart.length === 0 || blockedByZone;
 
         // Totals
         const useLoyalty = toggle ? toggle.checked : false;
@@ -425,13 +464,15 @@
             showError('Please add at least one item to your bag.');
             return;
         }
-        if (isWithinZone === false) {
-            openModal('outOfZoneModal');
-            return;
-        }
-        if (userLat === null || userLng === null) {
-            showError('We could not verify your location. Enable location access and press "Try again" above.');
-            return;
+        if (GEOFENCE) {
+            if (isWithinZone === false) {
+                openModal('outOfZoneModal');
+                return;
+            }
+            if (userLat === null || userLng === null) {
+                showError('We could not verify your location. Enable location access and press "Try again" above.');
+                return;
+            }
         }
 
         const pickupTime = document.getElementById('pickupTime').value;
@@ -459,8 +500,6 @@
         const payload = {
             collection_time: pickupTime,
             delivery_address: pickupAddress,
-            latitude: userLat,
-            longitude: userLng,
             use_loyalty_points: toggle ? toggle.checked : false,
             items: cart.map(i => ({
                 pricing_rule_id: i.rule_id,
@@ -468,6 +507,11 @@
                 price: i.price
             }))
         };
+        // Only send coordinates when we actually have them
+        if (userLat !== null && userLng !== null) {
+            payload.latitude = userLat;
+            payload.longitude = userLng;
+        }
 
         try {
             const response = await fetch('/api/customer/orders', {

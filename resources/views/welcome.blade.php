@@ -153,6 +153,9 @@
     $isCustomer = false;
     try { $isCustomer = auth('customer')->check(); } catch (\Throwable $e) { $isCustomer = false; }
 
+    // Pickup-zone rule. Turn off with PICKUP_GEOFENCE=false in .env (testing only).
+    $geofence = (bool) config('freshmark.pickup_geofence', true);
+
     /* ---- Editable text blocks (CMS keys, with the previous wording as defaults) ---- */
     $pickupTitle = $cfg('pickup_title', 'Schedule a pickup in Kitengela');
 
@@ -434,16 +437,23 @@
                         <p class="{{ $eyebrow }}">Pickup request</p>
                         <h2 class="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight">{{ $pickupTitle }}</h2>
                     </div>
-                    <p class="inline-flex items-center gap-2 text-xs font-semibold text-[#1A1C4B]/60">
-                        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                        Pickup &amp; delivery within 8 km
-                    </p>
+                    @if ($geofence)
+                        <p class="inline-flex items-center gap-2 text-xs font-semibold text-[#1A1C4B]/60">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                            Pickup &amp; delivery within 8 km
+                        </p>
+                    @else
+                        <p class="inline-flex items-center gap-2 text-xs font-semibold text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-3 py-1">
+                            <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                            Testing mode: all locations allowed
+                        </p>
+                    @endif
                 </div>
 
                 <form @submit.prevent="submit()" novalidate class="grid gap-4 lg:grid-cols-12 lg:items-end">
 
                     <div class="lg:col-span-3">
-                        <span class="block text-[10px] font-bold uppercase tracking-[0.18em] text-[#1A1C4B]/55">Location</span>
+                        <span class="block text-[10px] font-bold uppercase tracking-[0.18em] text-[#1A1C4B]/55">Location{{ $geofence ? '' : ' (optional)' }}</span>
                         <button type="button" @click="detect()" :disabled="locating"
                             class="mt-1.5 w-full flex items-center justify-between gap-3 rounded-lg border border-slate-200 hover:border-[#f97316] px-3 py-3 text-left text-sm transition-colors disabled:opacity-70">
                             <span class="flex items-center gap-2.5 min-w-0">
@@ -746,6 +756,8 @@
             shopLat: -1.4706,
             shopLng: 36.9660,
             isCustomer: @json($isCustomer),
+            // false = testing mode (PICKUP_GEOFENCE=false in .env): any location is accepted
+            geofence: @json($geofence),
 
             pickupDate: '',
             pickupAddress: '',
@@ -763,18 +775,22 @@
                 this.minDate = now.toISOString().slice(0, 16);
             },
 
-            get isOutOfZone() { return this.distanceKm !== null && this.distanceKm > this.maxRadiusKm; },
-            get canSubmit() { return this.distanceKm !== null && !this.isOutOfZone && !this.locating; },
+            get isOutOfZone() { return this.geofence && this.distanceKm !== null && this.distanceKm > this.maxRadiusKm; },
+            get canSubmit() {
+                if (!this.geofence) return !this.locating;
+                return this.distanceKm !== null && !this.isOutOfZone && !this.locating;
+            },
 
             get buttonText() {
                 if (this.locating) return 'Checking...';
+                if (!this.geofence) return 'Request pickup';
                 if (this.distanceKm === null) return 'Verify location';
                 if (this.isOutOfZone) return 'Outside zone';
                 return 'Request pickup';
             },
             get statusText() {
                 if (this.locating) return 'Locating you...';
-                if (this.distanceKm === null) return 'Check coverage';
+                if (this.distanceKm === null) return this.geofence ? 'Check coverage' : 'Skip or detect';
                 if (this.isOutOfZone) return 'Outside zone (' + this.distanceKm + ' km)';
                 return 'In range (' + this.distanceKm + ' km)';
             },
@@ -815,7 +831,9 @@
                     () => {
                         this.locating = false;
                         this.distanceKm = null;
-                        this.locationError = 'Location is off. Enable it in your browser to check if we cover you.';
+                        this.locationError = this.geofence
+                            ? 'Location is off. Enable it in your browser to check if we cover you.'
+                            : 'Location is off. You can still continue in testing mode.';
                     },
                     { enableHighAccuracy: true, timeout: 10000 }
                 );
@@ -824,8 +842,10 @@
             submit() {
                 this.formError = '';
 
-                if (this.distanceKm === null) { this.formError = 'Please verify your location first.'; return; }
-                if (this.isOutOfZone) { return; }
+                if (this.geofence) {
+                    if (this.distanceKm === null) { this.formError = 'Please verify your location first.'; return; }
+                    if (this.isOutOfZone) { return; }
+                }
                 if (!this.pickupDate) { this.formError = 'Please choose a pickup time.'; return; }
                 if (new Date(this.pickupDate).getTime() < Date.now() - 60000) { this.formError = 'Please choose a time in the future.'; return; }
                 if (!this.pickupAddress.trim()) { this.formError = 'Please enter your pickup address.'; return; }
@@ -833,10 +853,11 @@
                 const params = new URLSearchParams({
                     date: this.pickupDate,
                     address: this.pickupAddress.trim(),
-                    lat: this.userLat,
-                    lng: this.userLng,
-                    dist: this.distanceKm
                 });
+                // Only send location values when we actually have them
+                if (this.userLat !== null) params.set('lat', this.userLat);
+                if (this.userLng !== null) params.set('lng', this.userLng);
+                if (this.distanceKm !== null) params.set('dist', this.distanceKm);
                 const target = '/orders/new?' + params.toString();
 
                 if (this.isCustomer) {
@@ -844,6 +865,7 @@
                     return;
                 }
 
+                // Guests sign in first; the login page sends them on to this URL afterwards
                 try { sessionStorage.setItem('freshmark_after_login', target); } catch (e) { /* storage blocked */ }
                 window.location.href = '/login?next=' + encodeURIComponent(target);
             }
