@@ -763,7 +763,8 @@
                 credentials: 'same-origin',
             });
             let data = null;
-            try { data = await res.json(); } catch (_) { /* non-JSON */ }
+            const raw = await res.text();
+            try { data = JSON.parse(raw); } catch (_) { data = raw ? { message: raw.replace(/<[^>]*>/g, ' ').trim().slice(0, 300) } : null; }
 
             if (!res.ok) {
                 const err = new Error('HTTP ' + res.status);
@@ -781,9 +782,11 @@
                 msg = 'Access Denied: Your account role lacks permissions to save settings.';
             } else if (err.status === 413) {
                 msg = err.data?.message || 'The upload is larger than the server allows. Try fewer or smaller photos.';
-            } else if (err.status === 422 && err.data?.errors) {
-                msg = 'Validation Error: ' + Object.values(err.data.errors).flat().join('\n');
-            } else {
+            } else if (err.status === 422) {
+             msg = err.data?.errors
+            ? 'Validation Error: ' + Object.values(err.data.errors).flat().join('\n')
+            : 'Rejected by the server (422): ' + (err.data?.message || 'no details returned');
+} else {
                 msg = err.data?.message || 'A network or server error occurred while saving.';
             }
             showToast('error', msg);
