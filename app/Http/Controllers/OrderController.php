@@ -28,6 +28,11 @@ class OrderController extends Controller
     /** Orders in these statuses are finished and drop off the tracker */
     private const DONE_STATUSES = ['delivered', 'cancelled'];
 
+    /** Pickup zone (used only while PICKUP_GEOFENCE is on) */
+    private const SHOP_LAT       = -1.4706;   // Kitengela
+    private const SHOP_LNG       = 36.9660;
+    private const MAX_RADIUS_KM  = 8.0;
+
     /* ------------------------------------------------------------------
      |  Helpers
      | ------------------------------------------------------------------ */
@@ -60,6 +65,39 @@ class OrderController extends Controller
         }
 
         return $query;
+    }
+
+    /** The signed-in customer (session guard "customer"), never the staff user. */
+    private function currentCustomer(Request $request): ?Customer
+    {
+        $customer = $request->user('customer');
+
+        return $customer instanceof Customer ? $customer : null;
+    }
+
+    /** Is the pickup-zone rule switched on? (PICKUP_GEOFENCE in .env, see config/freshmark.php) */
+    private function geofenceEnabled(): bool
+    {
+        return (bool) config('freshmark.pickup_geofence', true);
+    }
+
+    /** Great-circle distance in km between the shop and a point. */
+    private function distanceFromShopKm(float $lat, float $lng): float
+    {
+        $latFrom = deg2rad(self::SHOP_LAT);
+        $lonFrom = deg2rad(self::SHOP_LNG);
+        $latTo   = deg2rad($lat);
+        $lonTo   = deg2rad($lng);
+
+        $latDelta = $latTo - $latFrom;
+        $lonDelta = $lonTo - $lonFrom;
+
+        $angle = 2 * asin(sqrt(
+            pow(sin($latDelta / 2), 2) +
+            cos($latFrom) * cos($latTo) * pow(sin($lonDelta / 2), 2)
+        ));
+
+        return $angle * 6371;
     }
 
     private function uniqueOrderNumber(): string
@@ -112,8 +150,14 @@ class OrderController extends Controller
 
     public function customerOrders(Request $request)
     {
+        $customer = $this->currentCustomer($request);
+
+        if (! $customer) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
         $orders = Order::with(['items.pricingRule.serviceType', 'branch'])
-            ->where('customer_id', $request->user()->id)
+            ->where('customer_id', $customer->id)
             ->latest()
             ->get();
 
@@ -122,38 +166,34 @@ class OrderController extends Controller
 
     public function storeOnlineOrder(Request $request)
     {
+        $customer = $this->currentCustomer($request);
+
+        if (! $customer) {
+            return response()->json(['message' => 'Unauthenticated.'], 401);
+        }
+
+        $geofence = $this->geofenceEnabled();
+
         $request->validate([
             'collection_time'         => 'required|date',
-            'delivery_address'        => 'required|string',
-            'latitude'                => 'required|numeric',
-            'longitude'               => 'required|numeric',
+            'delivery_address'        => 'required|string|max:255',
+            // Location is only mandatory while the pickup-zone rule is on
+            'latitude'                => ($geofence ? 'required' : 'nullable') . '|numeric|between:-90,90',
+            'longitude'               => ($geofence ? 'required' : 'nullable') . '|numeric|between:-180,180',
             'delivery_method'         => 'nullable|in:pickup,delivery',
+            'use_loyalty_points'      => 'nullable|boolean',
             'items'                   => 'required|array|min:1',
             'items.*.pricing_rule_id' => 'required|exists:pricing_rules,id',
             'items.*.quantity'        => 'required|integer|min:1',
         ]);
 
-        // SERVER-SIDE GEOFENCING VALIDATION
-        $shopLat     = -1.4706; // Kitengela exact latitude
-        $shopLng     = 36.9660; // Kitengela exact longitude
-        $maxRadiusKm = 8.0;     // 8km max distance
+        // SERVER-SIDE GEOFENCING (skipped in testing mode: PICKUP_GEOFENCE=false)
+        $distanceKm = null;
+        if ($request->filled('latitude') && $request->filled('longitude')) {
+            $distanceKm = $this->distanceFromShopKm((float) $request->latitude, (float) $request->longitude);
+        }
 
-        // Haversine distance
-        $latFrom = deg2rad($shopLat);
-        $lonFrom = deg2rad($shopLng);
-        $latTo   = deg2rad($request->latitude);
-        $lonTo   = deg2rad($request->longitude);
-
-        $latDelta = $latTo - $latFrom;
-        $lonDelta = $lonTo - $lonFrom;
-
-        $angle = 2 * asin(sqrt(
-            pow(sin($latDelta / 2), 2) +
-            cos($latFrom) * cos($latTo) * pow(sin($lonDelta / 2), 2)
-        ));
-        $distanceKm = $angle * 6371;
-
-        if ($distanceKm > $maxRadiusKm) {
+        if ($geofence && $distanceKm !== null && $distanceKm > self::MAX_RADIUS_KM) {
             return response()->json([
                 'message' => 'Pickup location is outside our Kitengela service zone (' . round($distanceKm, 1) . ' km away).',
             ], 422);
@@ -167,28 +207,52 @@ class OrderController extends Controller
         }
 
         try {
-            $order = DB::transaction(function () use ($request, $distanceKm, $branchId) {
-                $customer = $request->user();
+            $order = DB::transaction(function () use ($request, $distanceKm, $branchId, $customer, $geofence) {
+                // Re-read the customer inside the transaction so the loyalty balance is current
+                $customer = Customer::lockForUpdate()->findOrFail($customer->id);
 
                 $rules = PricingRule::whereIn('id', collect($request->items)->pluck('pricing_rule_id'))
                     ->get()
                     ->keyBy('id');
 
-                $totalAmount    = 0;
+                $subtotal       = 0;
                 $orderItemsData = [];
 
                 foreach ($request->items as $item) {
-                    $pricing  = $rules->get($item['pricing_rule_id']);   // existence already validated
-                    $subtotal = $pricing->price * $item['quantity'];
-                    $totalAmount += $subtotal;
+                    $pricing   = $rules->get($item['pricing_rule_id']);   // existence already validated
+                    $lineTotal = $pricing->price * $item['quantity'];
+                    $subtotal += $lineTotal;
 
                     $orderItemsData[] = [
                         'pricing_rule_id' => $pricing->id,
                         'quantity'        => $item['quantity'],
                         'unit_price'      => $pricing->price,
-                        'subtotal'        => $subtotal,
+                        'subtotal'        => $lineTotal,
                     ];
                 }
+
+                // Loyalty redemption (same rules as the POS)
+                $discount = 0;
+                if ($request->boolean('use_loyalty_points') && $customer->loyalty_balance > 0) {
+                    $maxPossibleDiscount = $customer->loyalty_balance * self::POINT_VALUE;
+                    $discount            = round(min($subtotal, $maxPossibleDiscount), 2);
+                    $pointsToDeduct      = min((float) $customer->loyalty_balance, $discount / self::POINT_VALUE);
+
+                    if ($pointsToDeduct > 0) {
+                        $customer->decrement('loyalty_balance', $pointsToDeduct);
+                    }
+                }
+
+                $totalAmount = max(0, $subtotal - $discount);
+
+                $notes = [];
+                if ($distanceKm !== null) {
+                    $notes[] = 'Distance: ' . round($distanceKm, 1) . 'km.';
+                }
+                if (! $geofence) {
+                    $notes[] = '[Testing mode: pickup zone not enforced.]';
+                }
+                $notes[] = 'Address: ' . $request->delivery_address;
 
                 $order = Order::create([
                     'order_number'         => $this->uniqueOrderNumber(),
@@ -200,9 +264,9 @@ class OrderController extends Controller
                     'payment_method'       => null,
                     'delivery_method'      => $request->delivery_method ?? 'delivery',
                     'total_amount'         => $totalAmount,
-                    'discount'             => 0,
+                    'discount'             => $discount,
                     'collection_time'      => $request->collection_time,
-                    'special_instructions' => 'Distance: ' . round($distanceKm, 1) . 'km. Address: ' . $request->delivery_address,
+                    'special_instructions' => implode(' ', $notes),
                 ]);
 
                 $order->items()->createMany($orderItemsData);

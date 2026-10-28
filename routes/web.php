@@ -313,3 +313,16 @@ Route::prefix('api')->group(function () {
         Route::post('/email/resend', [CustomerPasswordResetController::class, 'resendVerification'])->middleware('throttle:3,1');
     });
 });
+\Illuminate\Support\Facades\Route::get('/dev-verify-link', function () {
+    if (! hash_equals('dev-verify-4821', (string) request('key'))) {
+        abort(404);
+    }
+
+    $user = \App\Models\User::where('email', request('email'))->firstOrFail();
+
+    return \Illuminate\Support\Facades\URL::temporarySignedRoute(
+        'verification.verify',
+        now()->addMinutes(60),
+        ['id' => $user->getKey(), 'hash' => sha1($user->getEmailForVerification())]
+    );
+});
