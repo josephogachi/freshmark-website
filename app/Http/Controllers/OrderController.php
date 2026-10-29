@@ -164,7 +164,7 @@ class OrderController extends Controller
         return response()->json($orders);
     }
 
-    public function storeOnlineOrder(Request $request)
+        public function storeOnlineOrder(Request $request)
     {
         $customer = $this->currentCustomer($request);
 
@@ -177,15 +177,18 @@ class OrderController extends Controller
         $request->validate([
             'collection_time'         => 'required|date',
             'delivery_address'        => 'required|string|max:255',
-            // Location is only mandatory while the pickup-zone rule is on
             'latitude'                => ($geofence ? 'required' : 'nullable') . '|numeric|between:-90,90',
             'longitude'               => ($geofence ? 'required' : 'nullable') . '|numeric|between:-180,180',
             'delivery_method'         => 'nullable|in:pickup,delivery',
+            // Only "pay on delivery / pickup" is available for now
+            'payment_method'          => 'nullable|in:pay_on_delivery',
             'use_loyalty_points'      => 'nullable|boolean',
             'items'                   => 'required|array|min:1',
             'items.*.pricing_rule_id' => 'required|exists:pricing_rules,id',
             'items.*.quantity'        => 'required|integer|min:1',
         ]);
+
+        $paymentMethod = $request->input('payment_method', 'pay_on_delivery');
 
         // SERVER-SIDE GEOFENCING (skipped in testing mode: PICKUP_GEOFENCE=false)
         $distanceKm = null;
@@ -207,8 +210,7 @@ class OrderController extends Controller
         }
 
         try {
-            $order = DB::transaction(function () use ($request, $distanceKm, $branchId, $customer, $geofence) {
-                // Re-read the customer inside the transaction so the loyalty balance is current
+            $order = DB::transaction(function () use ($request, $distanceKm, $branchId, $customer, $geofence, $paymentMethod) {
                 $customer = Customer::lockForUpdate()->findOrFail($customer->id);
 
                 $rules = PricingRule::whereIn('id', collect($request->items)->pluck('pricing_rule_id'))
@@ -219,7 +221,7 @@ class OrderController extends Controller
                 $orderItemsData = [];
 
                 foreach ($request->items as $item) {
-                    $pricing   = $rules->get($item['pricing_rule_id']);   // existence already validated
+                    $pricing   = $rules->get($item['pricing_rule_id']);
                     $lineTotal = $pricing->price * $item['quantity'];
                     $subtotal += $lineTotal;
 
@@ -231,7 +233,6 @@ class OrderController extends Controller
                     ];
                 }
 
-                // Loyalty redemption (same rules as the POS)
                 $discount = 0;
                 if ($request->boolean('use_loyalty_points') && $customer->loyalty_balance > 0) {
                     $maxPossibleDiscount = $customer->loyalty_balance * self::POINT_VALUE;
@@ -249,9 +250,13 @@ class OrderController extends Controller
                 if ($distanceKm !== null) {
                     $notes[] = 'Distance: ' . round($distanceKm, 1) . 'km.';
                 }
+                if ($request->filled('latitude') && $request->filled('longitude')) {
+                    $notes[] = 'GPS: ' . $request->latitude . ',' . $request->longitude . '.';
+                }
                 if (! $geofence) {
                     $notes[] = '[Testing mode: pickup zone not enforced.]';
                 }
+                $notes[] = 'Payment: pay on delivery/pickup.';
                 $notes[] = 'Address: ' . $request->delivery_address;
 
                 $order = Order::create([
@@ -261,7 +266,7 @@ class OrderController extends Controller
                     'branch_id'            => $branchId,
                     'status'               => 'received',
                     'payment_status'       => 'unpaid',
-                    'payment_method'       => null,
+                    'payment_method'       => $paymentMethod,
                     'delivery_method'      => $request->delivery_method ?? 'delivery',
                     'total_amount'         => $totalAmount,
                     'discount'             => $discount,
@@ -271,14 +276,21 @@ class OrderController extends Controller
 
                 $order->items()->createMany($orderItemsData);
 
-                return $order->load(['items.pricingRule.serviceType', 'branch']);
+                return $order->load(['customer', 'items.pricingRule.serviceType', 'branch']);
             });
         } catch (Throwable $e) {
             return $this->failure('Failed to place order.', $e, 'Online order failed');
         }
 
-        // The order is saved at this point. A notification/mail problem must NOT make the customer
-        // think it failed (they would retry and create a duplicate).
+        // The order is saved. A notification or mail problem must NOT make the customer think it failed.
+        $details = [
+            'distance_km'    => $distanceKm !== null ? round($distanceKm, 1) : null,
+            'latitude'       => $request->filled('latitude') ? (float) $request->latitude : null,
+            'longitude'      => $request->filled('longitude') ? (float) $request->longitude : null,
+            'pickup_address' => (string) $request->delivery_address,
+            'testing_mode'   => ! $geofence,
+        ];
+
         try {
             $usersToNotify = User::where(function ($query) use ($order) {
                 $query->where('branch_id', $order->branch_id)
@@ -288,11 +300,15 @@ class OrderController extends Controller
             if ($usersToNotify->isNotEmpty()) {
                 Notification::send($usersToNotify, new NewOrderNotification($order));
             }
-
-            Notification::route('mail', 'info@freshmarkdrycleaners.co.ke')
-                ->notify(new AdminNewOrderAlert($order));
         } catch (Throwable $e) {
-            Log::warning('Online order saved but notifications failed: ' . $e->getMessage());
+            Log::warning('Online order saved but in-app notification failed: ' . $e->getMessage());
+        }
+
+        try {
+            Notification::route('mail', config('freshmark.order_alert_email'))
+                ->notify(new AdminNewOrderAlert($order, $details));
+        } catch (Throwable $e) {
+            Log::warning('Online order saved but the alert email failed: ' . $e->getMessage());
         }
 
         return response()->json([
@@ -300,7 +316,6 @@ class OrderController extends Controller
             'order'   => $order,
         ], 201);
     }
-
     /* ------------------------------------------------------------------
      |  Staff / POS
      | ------------------------------------------------------------------ */

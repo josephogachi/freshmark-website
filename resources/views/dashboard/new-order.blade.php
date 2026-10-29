@@ -134,6 +134,24 @@
                             </span>
                         </label>
                     @endif
+                    <fieldset class="space-y-2">
+    <legend class="{{ $label }}">Payment</legend>
+
+    <label class="flex items-start gap-3 border border-[#1A1C4B] dark:border-slate-400 bg-slate-50 dark:bg-slate-900/40 rounded-md p-3 cursor-pointer">
+        <input type="radio" name="payment_method" value="pay_on_delivery" checked class="mt-0.5 w-4 h-4 text-[#1A1C4B] focus:ring-slate-400" />
+        <span>
+            <span class="block text-sm font-medium text-slate-800 dark:text-slate-100">Pay on delivery / pickup</span>
+            <span class="block text-xs text-slate-500 mt-0.5">Pay our rider or the store when your items are handed over (cash, M-Pesa or card).</span>
+        </span>
+    </label>
+
+    <label class="flex items-start gap-3 border border-slate-200 dark:border-slate-700 rounded-md p-3 opacity-60 cursor-not-allowed">
+        <input type="radio" name="payment_method" value="mpesa_online" disabled class="mt-0.5 w-4 h-4" />
+        <span>
+            <span class="block text-sm font-medium text-slate-800 dark:text-slate-100">Pay now with M-Pesa <span class="text-[10px] uppercase tracking-wider text-slate-400 ml-1">Coming soon</span></span>
+        </span>
+    </label>
+</fieldset>
 
                     <dl class="space-y-1.5 text-sm">
                         <div class="flex justify-between text-slate-500">
@@ -500,6 +518,7 @@
         const payload = {
             collection_time: pickupTime,
             delivery_address: pickupAddress,
+            payment_method: document.querySelector('input[name="payment_method"]:checked')?.value || 'pay_on_delivery',
             use_loyalty_points: toggle ? toggle.checked : false,
             items: cart.map(i => ({
                 pricing_rule_id: i.rule_id,
