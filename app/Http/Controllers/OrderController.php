@@ -438,7 +438,7 @@ class OrderController extends Controller
                     'payment_method'   => $request->payment_method,
                     'payment_status'   => $paymentStatus,
                     'delivery_method'  => $request->delivery_method,
-                    'status'           => 'received',
+                    'status'               => 'pending_pickup',
                     'collection_time'  => $request->collection_time ?? now()->addDays(2),
                     'tracking_barcode' => $this->uniqueBarcode(),
                 ]);
@@ -524,7 +524,7 @@ class OrderController extends Controller
     public function updateStatus(Request $request, $id)
     {
         $request->validate([
-            'status' => 'required|in:received,washing,drying,ironing,ready_for_pickup,ready_for_delivery,delivered,cancelled',
+            'status' => 'required|in:pending_pickup,picked_up,received,washing,drying,ironing,ready_for_pickup,ready_for_delivery,delivered,cancelled',
         ]);
 
         $order = $this->scopedOrders($request, ['customer'])->findOrFail($id);

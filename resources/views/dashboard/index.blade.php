@@ -5,11 +5,10 @@
     $customer = auth('customer')->user();
     abort_unless($customer, 401);
 
-    $orders = collect([]);
+    $orders  = collect([]);
     $reviews = collect([]);
 
     try {
-        // Orders (this customer only)
         $orders = \Illuminate\Support\Facades\DB::table('orders')
             ->where('customer_id', $customer->id)
             ->orderBy('created_at', 'desc')
@@ -21,11 +20,10 @@
             ->groupBy('order_id');
 
         foreach ($orders as $order) {
-            $order->items = $orderItems->get($order->id) ?? collect([]);
+            $order->items      = $orderItems->get($order->id) ?? collect([]);
             $order->item_count = (int) $order->items->sum('quantity') ?: $order->items->count();
         }
 
-        // Reviews (this customer only)
         $reviews = \Illuminate\Support\Facades\DB::table('reviews')
             ->where('customer_id', $customer->id)
             ->orderBy('created_at', 'desc')
@@ -39,7 +37,9 @@
         \Log::error('Customer dashboard load failed: ' . $e->getMessage());
     }
 
-    $activeOrders     = $orders->filter(fn ($o) => ! in_array($o->status, ['delivered', 'cancelled']));
+    $isFinished       = fn ($o) => in_array($o->status, ['delivered', 'cancelled'], true);
+    $activeOrders     = $orders->reject($isFinished)->values();
+    $historyOrders    = $orders->filter($isFinished)->values();
     $completedOrders  = $orders->filter(fn ($o) => $o->status === 'delivered');
     $reviewedOrderIds = $reviews->pluck('order_id')->filter()->all();
 
@@ -57,47 +57,98 @@
 
     $isVerified = ! empty($customer->email_verified_at) || empty($customer->email);
 
-    // Completion ring on the "Total orders" card
-    $completionPct = $orders->count() > 0 ? (int) round(($completedOrders->count() / $orders->count()) * 100) : 0;
-
-    // Share link for the referral card
     $shareText = "Hi! I use FreshMark Dry Cleaners for my laundry. Sign up with my referral code {$customer->referral_code} and we both earn loyalty points. " . url('/register');
     $shareUrl  = 'https://wa.me/?text=' . rawurlencode($shareText);
 
-    $progressStep = function ($status) {
-        $status = strtolower((string) $status);
-        if (str_contains($status, 'received')) return 0;
-        if (str_contains($status, 'washing'))  return 1;
-        if (str_contains($status, 'drying'))   return 2;
-        if (str_contains($status, 'ironing'))  return 3;
-        if (str_contains($status, 'ready'))    return 4;
-        if (str_contains($status, 'delivered')) return 5;
+    /* ------------------------------------------------------------------
+     |  Order tracking
+     |  Online orders:  Requested -> Picked up -> Washing -> Drying -> Ironing -> Ready
+     |  Walk-in orders: Received -> Washing -> Drying -> Ironing -> Ready
+     | ------------------------------------------------------------------ */
+    $onlineSteps = ['Requested', 'Picked up', 'Washing', 'Drying', 'Ironing', 'Ready'];
+    $storeSteps  = ['Received', 'Washing', 'Drying', 'Ironing', 'Ready'];
+
+    // An order the customer placed online (a rider collects it) vs. one dropped at the store
+    $isOnline = fn ($o) => in_array($o->status, ['pending_pickup', 'picked_up'], true)
+        || str_contains((string) ($o->special_instructions ?? ''), 'Address:');
+
+    $stageIndex = function ($o, bool $online) {
+        $s = strtolower((string) $o->status);
+
+        if ($online) {
+            if (str_contains($s, 'ready'))    return 5;
+            if (str_contains($s, 'ironing'))  return 4;
+            if (str_contains($s, 'drying'))   return 3;
+            if (str_contains($s, 'washing'))  return 2;
+            if ($s === 'picked_up')           return 1;
+            return 0; // pending_pickup (or an older online order still on "received")
+        }
+
+        if (str_contains($s, 'ready'))   return 4;
+        if (str_contains($s, 'ironing')) return 3;
+        if (str_contains($s, 'drying'))  return 2;
+        if (str_contains($s, 'washing')) return 1;
         return 0;
+    };
+
+    $statusLabel = function ($o, bool $online) {
+        $s = (string) $o->status;
+        if ($online && in_array($s, ['pending_pickup', 'received'], true)) return 'Awaiting pickup';
+
+        return [
+            'pending_pickup'     => 'Awaiting pickup',
+            'picked_up'          => 'Picked up',
+            'received'           => 'Received',
+            'washing'            => 'Washing',
+            'drying'             => 'Drying',
+            'ironing'            => 'Ironing',
+            'ready_for_pickup'   => 'Ready for collection',
+            'ready_for_delivery' => 'Ready for delivery',
+            'delivered'          => 'Delivered',
+            'cancelled'          => 'Cancelled',
+        ][$s] ?? ucfirst(str_replace('_', ' ', $s));
     };
 
     $statusBadge = function ($status) {
         $s = strtolower((string) $status);
-        if (str_contains($s, 'ready')) {
+        if ($s === 'delivered' || str_contains($s, 'ready')) {
             return 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20';
         }
-        if (str_contains($s, 'received')) {
-            return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:border-slate-600';
+        if ($s === 'cancelled') {
+            return 'bg-red-50 text-red-700 border-red-200 dark:bg-red-500/10 dark:text-red-400 dark:border-red-500/20';
         }
-        return 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-500/10 dark:text-orange-400 dark:border-orange-500/20';
+        if (in_array($s, ['pending_pickup', 'received', 'picked_up'], true)) {
+            return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:border-slate-600';
+        }
+        return 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-300 dark:border-blue-500/20';
+    };
+
+    $paymentText = function ($o) {
+        if (($o->payment_status ?? '') === 'paid') return 'Paid';
+        return ($o->payment_method ?? '') === 'pay_on_delivery' ? 'Pay on delivery' : 'Payment pending';
+    };
+
+    $formatWhen = function ($value) {
+        if (! $value) return null;
+        try { return \Illuminate\Support\Carbon::parse($value)->format('D, d M Y \a\t H:i'); }
+        catch (\Throwable $e) { return (string) $value; }
+    };
+
+    $pickupAddress = function ($o) {
+        return preg_match('/Address:\s*(.+)$/s', (string) ($o->special_instructions ?? ''), $m) ? trim($m[1]) : null;
     };
 
     $card  = 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl';
     $label = 'text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider';
     $field = 'w-full border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 rounded-md px-3 py-2.5 text-sm text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-[#f97316] focus:border-[#f97316] transition-colors';
-    $steps = ['Received', 'Washing', 'Drying', 'Ironing', 'Ready'];
 
     $tips = [
-        ['title' => 'Place a pickup',            'text' => 'Tap New order, add your garments, then choose a time and address. Allow location access so we can confirm you are within 15 km of Kitengela.', 'icon' => '<path d="M12 5v14M5 12h14"/>'],
-        ['title' => 'Follow your laundry',       'text' => 'Active orders shows five stages: Received, Washing, Drying, Ironing and Ready. We also message you the moment it is ready.',                  'icon' => '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'],
-        ['title' => 'Collect with your barcode', 'text' => 'When an order is ready, a barcode appears on it. Show it at the counter (or to our rider) and your clothes are handed over.',                'icon' => '<path d="M4 6v12M8 6v12M12 6v12M16 6v12M20 6v12"/>'],
-        ['title' => 'Earn and use points',       'text' => 'Paid orders earn loyalty points. Once your balance is worth KES 200 (500 points) tick "Use loyalty points" at checkout to save.',          'icon' => '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'],
-        ['title' => 'Invite friends',            'text' => 'Share your referral code. When a friend signs up with it you earn bonus points towards your next wash.',                                    'icon' => '<path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>'],
-        ['title' => 'Keep your profile current', 'text' => 'Use the person icon at the top to update your phone, email or password. Verifying your email unlocks online pickup requests.',                  'icon' => '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>'],
+        ['title' => 'Place a pickup',            'text' => 'Choose New order, add your garments, then set a pickup time and address. If you drop your items at our store instead, we will record the order there.', 'icon' => '<path d="M12 5v14M5 12h14"/>'],
+        ['title' => 'Follow your laundry',       'text' => 'Online orders move through Requested, Picked up, Washing, Drying, Ironing and Ready. Store drop-offs start at Received. We message you when your order is ready.', 'icon' => '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'],
+        ['title' => 'Pay on delivery or pickup', 'text' => 'You pay when your items are handed back to you, by cash, M-Pesa or card. Each order shows its payment status.', 'icon' => '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>'],
+        ['title' => 'Collect with your barcode', 'text' => 'When an order is ready, a barcode appears on it. Show it at the counter or to our rider.', 'icon' => '<path d="M4 6v12M8 6v12M12 6v12M16 6v12M20 6v12"/>'],
+        ['title' => 'Earn and use points',       'text' => 'Paid orders earn loyalty points. Once your balance is worth KES 200 (500 points), tick "Use loyalty points" at checkout.', 'icon' => '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'],
+        ['title' => 'Invite friends',            'text' => 'Share your referral code. When a friend signs up with it, you earn bonus points towards your next wash.', 'icon' => '<path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/>'],
     ];
 @endphp
 
@@ -113,120 +164,82 @@
 
     <main class="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
 
-        <!-- ================= HERO ================= -->
-        <header class="relative overflow-hidden rounded-2xl bg-[#1A1C4B] text-white">
-            <div class="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_88%_15%,rgba(249,115,22,0.28),transparent_45%)]"></div>
-            <div class="absolute left-0 top-0 h-full w-1 bg-[#f97316]"></div>
+        <!-- ================= HEADER ================= -->
+        <header class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+                <p class="{{ $label }}">Customer dashboard</p>
+                <h1 class="text-2xl font-semibold text-[#1A1C4B] dark:text-white tracking-tight mt-1">{{ $greeting }}, {{ $firstName }}</h1>
+                <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">Track your orders, manage your account and earn rewards.</p>
+            </div>
 
-            <div class="relative p-6 sm:p-8">
-                <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-6">
-                    <div>
-                        <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-orange-300">FreshMark customer</p>
-                        <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight mt-2">{{ $greeting }}, {{ $firstName }}</h1>
-                        <p class="text-sm text-slate-300 mt-2">
-                            {{ $activeOrders->count() }} active {{ \Illuminate\Support\Str::plural('order', $activeOrders->count()) }}
-                            <span class="mx-1.5 text-slate-500">&middot;</span>
-                            {{ number_format($loyaltyPoints) }} loyalty points
-                        </p>
-                    </div>
+            <div class="flex items-center gap-2">
+                <a href="/orders/new" id="tour-new-order"
+                    class="inline-flex items-center gap-2 bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors">
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                    New order
+                </a>
 
-                    <div class="flex flex-wrap items-center gap-2.5">
-                        {{-- Always visible: the primary action of the whole dashboard --}}
-                        <a href="/orders/new" id="tour-new-order"
-                            class="inline-flex items-center gap-2 bg-[#f97316] hover:bg-[#ea580c] text-white text-sm font-semibold px-5 py-3 rounded-lg shadow-lg shadow-orange-900/30 transition-colors">
-                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                            New order
-                        </a>
-
-                        <div id="tour-profile" class="flex items-center gap-2">
-                            <button type="button" onclick="openModal('settingsDrawer')" title="Profile settings" aria-label="Profile settings"
-                                class="p-3 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 text-white transition-colors">
-                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-7 8-7s8 3 8 7" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                            </button>
-                            <button type="button" onclick="handleLogout()" title="Sign out" aria-label="Sign out"
-                                class="p-3 rounded-lg bg-white/10 hover:bg-red-500/80 border border-white/15 text-white transition-colors">
-                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                            </button>
-                        </div>
-                    </div>
+                <div id="tour-profile" class="flex items-center gap-2">
+                    <button type="button" onclick="openModal('settingsDrawer')" title="Profile settings" aria-label="Profile settings"
+                        class="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-7 8-7s8 3 8 7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                    </button>
+                    <button type="button" onclick="handleLogout()" title="Sign out" aria-label="Sign out"
+                        class="p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10 dark:hover:text-red-400 transition-colors">
+                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                    </button>
                 </div>
-
-                @unless ($isVerified)
-                    <div class="mt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-white/10 border border-white/15 px-4 py-3">
-                        <p class="text-sm text-orange-100">Verify your email to unlock online pickup requests.</p>
-                        <button type="button" onclick="openModal('verificationModal')" class="text-sm font-semibold text-orange-300 hover:text-orange-200 underline underline-offset-2 text-left">Send verification link</button>
-                    </div>
-                @endunless
             </div>
         </header>
 
-        <!-- ================= STATS (three different cards) ================= -->
+        @unless ($isVerified)
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-3">
+                <p class="text-sm text-amber-800 dark:text-amber-300">Verify your email address to unlock online pickup requests.</p>
+                <button type="button" onclick="openModal('verificationModal')" class="text-sm font-semibold text-amber-800 dark:text-amber-300 underline underline-offset-2 text-left">Send verification link</button>
+            </div>
+        @endunless
+
+        <!-- ================= SUMMARY ================= -->
         <section id="tour-stats" class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-
-            <!-- Active orders: light card, orange accent -->
-            <div class="{{ $card }} border-t-2 border-t-[#f97316] p-5">
-                <div class="flex items-start justify-between">
-                    <div>
-                        <p class="{{ $label }}">Active orders</p>
-                        <p class="text-4xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ $activeOrders->count() }}</p>
-                    </div>
-                    <span class="w-10 h-10 rounded-full bg-orange-50 dark:bg-orange-500/10 text-[#f97316] flex items-center justify-center">
-                        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="4" width="12" height="17" rx="1.5" /><rect x="9" y="2.5" width="6" height="3" rx="1" /><path d="M9 11h6M9 15h6" stroke-linecap="round" /></svg>
-                    </span>
-                </div>
-                <p class="text-xs text-slate-500 mt-3">In progress right now</p>
-                @if ($activeOrders->count() > 0)
-                    <a href="#tour-active" class="inline-block mt-3 text-xs font-semibold text-[#f97316] hover:underline">Track them &darr;</a>
-                @endif
+            <div class="{{ $card }} p-5">
+                <p class="{{ $label }}">Active orders</p>
+                <p class="text-3xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ $activeOrders->count() }}</p>
+                <p class="text-xs text-slate-500 mt-2">
+                    @if ($activeOrders->count() > 0)
+                        <a href="#tour-active" class="font-medium text-[#f97316] hover:underline">View progress</a>
+                    @else
+                        Nothing in progress
+                    @endif
+                </p>
             </div>
 
-            <!-- Total orders: tinted card with completion ring -->
-            <div class="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/50 p-5">
-                <div class="flex items-center justify-between gap-4">
-                    <div>
-                        <p class="{{ $label }}">Total orders</p>
-                        <p class="text-4xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ $orders->count() }}</p>
-                        <p class="text-xs text-slate-500 mt-3">{{ $completedOrders->count() }} completed</p>
-                    </div>
-                    <div class="relative w-16 h-16 shrink-0" aria-label="{{ $completionPct }}% completed">
-                        <svg viewBox="0 0 44 44" class="w-16 h-16 -rotate-90">
-                            <circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" stroke-width="4" class="text-slate-200 dark:text-slate-700" />
-                            <circle cx="22" cy="22" r="18" fill="none" stroke="#f97316" stroke-width="4" stroke-linecap="round"
-                                stroke-dasharray="{{ round($completionPct * 1.131, 1) }} 113.1" />
-                        </svg>
-                        <span class="absolute inset-0 flex items-center justify-center text-xs font-semibold text-[#1A1C4B] dark:text-white tabular-nums">{{ $completionPct }}%</span>
-                    </div>
-                </div>
+            <div class="{{ $card }} p-5">
+                <p class="{{ $label }}">Total orders</p>
+                <p class="text-3xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ $orders->count() }}</p>
+                <p class="text-xs text-slate-500 mt-2">{{ $completedOrders->count() }} completed</p>
             </div>
 
-            <!-- Loyalty: solid brand card with progress -->
-            <div class="rounded-xl bg-[#1A1C4B] text-white p-5 relative overflow-hidden">
-                <div class="absolute -right-8 -top-8 w-28 h-28 rounded-full bg-[#f97316]/20 pointer-events-none"></div>
-                <div class="relative">
-                    <div class="flex items-center justify-between">
-                        <p class="text-[11px] font-semibold uppercase tracking-wider text-orange-300">Loyalty points</p>
-                        @if ($canRedeemPoints)
-                            <span class="text-[10px] font-semibold uppercase tracking-wider text-[#1A1C4B] bg-orange-300 px-2 py-0.5 rounded">Redeemable</span>
-                        @endif
-                    </div>
-                    <p class="text-4xl font-semibold tabular-nums mt-2">{{ number_format($loyaltyPoints) }}</p>
-                    <p class="text-xs text-slate-300 mt-1 tabular-nums">Worth KES {{ number_format($pointsWorthKsh, 2) }}</p>
-
-                    <div class="mt-4">
-                        <div class="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-                            <div class="h-full rounded-full bg-[#f97316] transition-all duration-700" style="width: {{ $loyaltyPct }}%"></div>
-                        </div>
-                        <p class="text-xs text-slate-300 mt-2 leading-relaxed">
-                            @if ($canRedeemPoints && $isVerified)
-                                <a href="/orders/new?redeem=true" class="font-semibold text-orange-300 hover:text-orange-200">Redeem on your next order &rarr;</a>
-                            @elseif ($canRedeemPoints)
-                                Verify your email to redeem points.
-                            @else
-                                {{ number_format($remainingPointsForReward) }} more points to unlock redemption (KES 200).
-                            @endif
-                        </p>
-                    </div>
+            <div class="{{ $card }} p-5">
+                <div class="flex items-center justify-between">
+                    <p class="{{ $label }}">Loyalty points</p>
+                    @if ($canRedeemPoints)
+                        <span class="text-[10px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 px-2 py-0.5 rounded">Redeemable</span>
+                    @endif
                 </div>
+                <p class="text-3xl font-semibold text-[#1A1C4B] dark:text-white tabular-nums mt-2">{{ number_format($loyaltyPoints) }}</p>
+                <div class="mt-3 h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
+                    <div class="h-full rounded-full bg-[#f97316]" style="width: {{ $loyaltyPct }}%"></div>
+                </div>
+                <p class="text-xs text-slate-500 mt-2 tabular-nums">
+                    @if ($canRedeemPoints && $isVerified)
+                        Worth KES {{ number_format($pointsWorthKsh, 2) }}.
+                        <a href="/orders/new?redeem=true" class="font-medium text-[#f97316] hover:underline">Redeem on your next order</a>
+                    @elseif ($canRedeemPoints)
+                        Verify your email to redeem points.
+                    @else
+                        {{ number_format($remainingPointsForReward) }} more points to unlock redemption (KES 200).
+                    @endif
+                </p>
             </div>
         </section>
 
@@ -239,47 +252,69 @@
 
             @if ($activeOrders->isEmpty())
                 <div class="text-center py-14 px-4">
-                    <div class="w-14 h-14 mx-auto rounded-full bg-orange-50 dark:bg-orange-500/10 text-[#f97316] flex items-center justify-center">
-                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4zM3 6h18" stroke-linecap="round" stroke-linejoin="round" /><path d="M16 10a4 4 0 01-8 0" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                    </div>
-                    <p class="text-sm font-semibold text-slate-800 dark:text-slate-200 mt-4">No active orders</p>
-                    <p class="text-sm text-slate-500 mt-1">When you schedule a pickup, you can follow it here step by step.</p>
-                    <a href="/orders/new" class="inline-flex items-center gap-2 mt-5 bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors">
-                        Start a new order
-                    </a>
+                    <p class="text-sm font-semibold text-slate-800 dark:text-slate-200">No active orders</p>
+                    <p class="text-sm text-slate-500 mt-1">When you place an order, you can follow it here step by step.</p>
+                    <a href="/orders/new" class="inline-flex items-center gap-2 mt-5 bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors">Start a new order</a>
                 </div>
             @else
                 <div class="divide-y divide-slate-200 dark:divide-slate-700">
                     @foreach ($activeOrders as $order)
-                        @php $current = min(4, $progressStep($order->status)); @endphp
+                        @php
+                            $online    = $isOnline($order);
+                            $stepList  = $online ? $onlineSteps : $storeSteps;
+                            $count     = count($stepList);
+                            $current   = $stageIndex($order, $online);
+                            $half      = round(50 / $count, 2);
+                            $fill      = round(($current / ($count - 1)) * (100 - 2 * $half), 2);
+                            $isReady   = $current === $count - 1;
+                            $when      = $formatWhen($order->collection_time ?? null);
+                            $address   = $pickupAddress($order);
+                            $delivery  = ($order->delivery_method ?? 'delivery') === 'delivery';
+                            $unpaid    = ($order->payment_status ?? '') !== 'paid';
+                            $dueText   = $unpaid && ($order->payment_method ?? '') === 'pay_on_delivery'
+                                ? ' Amount due on handover: KES ' . number_format($order->total_amount) . '.' : '';
+
+                            if ($online && $current === 0) {
+                                $note = 'Pickup scheduled' . ($when ? ' for ' . $when : '') . '. Our rider will collect your items' . ($address ? ' from ' . $address : '') . '. This page updates once they have been picked up.';
+                            } elseif ($online && $current === 1) {
+                                $note = 'Your items have been collected and are being checked in at our store.';
+                            } elseif ($isReady) {
+                                $note = ($online && $delivery ? 'Your order is ready. Our rider will bring it to you.' : 'Your order is ready for collection at our store.') . $dueText;
+                            } elseif (! $online && $current === 0) {
+                                $note = 'We have received your items at the store and will start cleaning shortly.';
+                            } else {
+                                $note = 'Your items are being cleaned. Current stage: ' . $stepList[$current] . '.';
+                            }
+                        @endphp
+
                         <article class="p-5 sm:p-6">
                             <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                                 <div>
                                     <div class="flex flex-wrap items-center gap-2">
-                                        <span class="text-sm font-semibold text-slate-900 dark:text-white">#{{ $order->order_number }}</span>
-                                        <span class="text-[10px] font-semibold uppercase tracking-wider border px-2 py-0.5 rounded {{ $statusBadge($order->status) }}">{{ str_replace('_', ' ', $order->status) }}</span>
+                                        <h3 class="text-sm font-semibold text-slate-900 dark:text-white">Order #{{ $order->order_number }}</h3>
+                                        <span class="text-[10px] font-semibold uppercase tracking-wider border px-2 py-0.5 rounded {{ $statusBadge($order->status) }}">{{ $statusLabel($order, $online) }}</span>
                                     </div>
                                     <p class="text-xs text-slate-500 mt-1.5">
                                         {{ $order->item_count }} {{ \Illuminate\Support\Str::plural('item', $order->item_count) }}
                                         <span class="mx-1">&middot;</span> Placed {{ date('d M Y', strtotime($order->created_at)) }}
-                                        <span class="mx-1">&middot;</span> {{ ($order->payment_status ?? '') === 'paid' ? 'Paid' : 'Payment pending' }}
+                                        <span class="mx-1">&middot;</span> {{ $online ? 'Pickup and delivery' : 'Store drop-off' }}
                                     </p>
                                 </div>
-                                <p class="text-lg font-semibold text-[#1A1C4B] dark:text-white tabular-nums">KES {{ number_format($order->total_amount) }}</p>
+                                <div class="sm:text-right">
+                                    <p class="text-lg font-semibold text-[#1A1C4B] dark:text-white tabular-nums">KES {{ number_format($order->total_amount) }}</p>
+                                    <p class="text-xs mt-0.5 {{ ! $unpaid ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500' }}">{{ $paymentText($order) }}</p>
+                                </div>
                             </div>
 
                             <!-- Progress -->
-                            <div class="relative mt-7 mb-1">
-                                <div class="absolute top-[11px] left-[10%] right-[10%] h-px bg-slate-200 dark:bg-slate-700"></div>
-                                <div class="absolute top-[11px] left-[10%] h-px bg-[#f97316] transition-all duration-500" style="width: {{ ($current / 4) * 80 }}%"></div>
+                            <div class="relative mt-7">
+                                <div class="absolute top-[11px] h-px bg-slate-200 dark:bg-slate-700" style="left: {{ $half }}%; right: {{ $half }}%;"></div>
+                                <div class="absolute top-[11px] h-px bg-[#f97316] transition-all duration-500" style="left: {{ $half }}%; width: {{ $fill }}%;"></div>
 
-                                <div class="relative grid grid-cols-5">
-                                    @foreach ($steps as $i => $step)
-                                        @php
-                                            $done = $current > $i;
-                                            $now  = $current === $i;
-                                        @endphp
-                                        <div class="flex flex-col items-center gap-2">
+                                <div class="relative grid" style="grid-template-columns: repeat({{ $count }}, minmax(0, 1fr));">
+                                    @foreach ($stepList as $i => $step)
+                                        @php $done = $current > $i; $now = $current === $i; @endphp
+                                        <div class="flex flex-col items-center gap-2 text-center">
                                             <div class="w-[22px] h-[22px] rounded-full flex items-center justify-center border
                                                 {{ $done ? 'bg-[#1A1C4B] border-[#1A1C4B] text-white dark:bg-[#f97316] dark:border-[#f97316]'
                                                     : ($now ? 'bg-white border-[#f97316] dark:bg-slate-800' : 'bg-white border-slate-300 dark:bg-slate-800 dark:border-slate-600') }}">
@@ -289,17 +324,22 @@
                                                     <span class="w-2 h-2 rounded-full bg-[#f97316] animate-pulse"></span>
                                                 @endif
                                             </div>
-                                            <span class="text-[10px] sm:text-xs {{ $now ? 'font-semibold text-[#1A1C4B] dark:text-white' : ($done ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400') }}">{{ $step }}</span>
+                                            <span class="text-[10px] sm:text-xs leading-tight {{ $now ? 'font-semibold text-[#1A1C4B] dark:text-white' : ($done ? 'text-slate-600 dark:text-slate-300' : 'text-slate-400') }}">{{ $step }}</span>
                                         </div>
                                     @endforeach
                                 </div>
                             </div>
 
-                            @if (str_contains(strtolower($order->status), 'ready') && ! empty($order->tracking_barcode))
-                                <div class="mt-6 border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 rounded-lg p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                            <!-- What is happening now -->
+                            <div class="mt-6 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 px-4 py-3">
+                                <p class="text-sm text-slate-700 dark:text-slate-300 leading-relaxed">{{ $note }}</p>
+                            </div>
+
+                            @if ($isReady && ! empty($order->tracking_barcode))
+                                <div class="mt-4 border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10 rounded-lg p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
                                     <div>
-                                        <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Ready for collection</p>
-                                        <p class="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">Show this barcode at the counter.</p>
+                                        <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Handover barcode</p>
+                                        <p class="text-xs text-emerald-700/80 dark:text-emerald-400/80 mt-0.5">Show this at the counter or to our rider.</p>
                                     </div>
                                     <div class="bg-white p-2.5 rounded border border-emerald-100 shrink-0">
                                         <svg class="barcode-svg"
@@ -329,31 +369,32 @@
                     <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Order history</h2>
                 </div>
 
-                @if ($completedOrders->isEmpty())
+                @if ($historyOrders->isEmpty())
                     <p class="text-sm text-slate-500 text-center py-12 px-4">Completed orders will appear here.</p>
                 @else
                     <ul class="divide-y divide-slate-100 dark:divide-slate-700 max-h-80 overflow-y-auto">
-                        @foreach ($completedOrders as $order)
+                        @foreach ($historyOrders as $order)
                             <li class="px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3">
-                                <div class="flex items-center gap-3 min-w-0">
-                                    <span class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="20 6 9 17 4 12" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                                    </span>
-                                    <div class="min-w-0">
+                                <div class="min-w-0">
+                                    <div class="flex items-center gap-2">
                                         <p class="text-sm font-medium text-slate-900 dark:text-white">#{{ $order->order_number }}</p>
-                                        <p class="text-xs text-slate-500 mt-0.5">{{ date('d M Y', strtotime($order->created_at)) }} &middot; KES {{ number_format($order->total_amount) }}</p>
+                                        <span class="text-[10px] font-semibold uppercase tracking-wider border px-1.5 py-0.5 rounded {{ $statusBadge($order->status) }}">{{ $order->status === 'cancelled' ? 'Cancelled' : 'Delivered' }}</span>
                                     </div>
+                                    <p class="text-xs text-slate-500 mt-0.5">{{ date('d M Y', strtotime($order->created_at)) }} &middot; KES {{ number_format($order->total_amount) }}</p>
                                 </div>
-                                @if (in_array($order->id, $reviewedOrderIds))
-                                    <span class="text-xs text-slate-400">Reviewed</span>
-                                @else
-                                    <button type="button"
-                                        data-order-id="{{ $order->id }}"
-                                        data-order-number="{{ $order->order_number }}"
-                                        onclick="openReviewModal(this.dataset.orderId, this.dataset.orderNumber)"
-                                        class="text-xs font-semibold text-[#f97316] border border-orange-200 dark:border-orange-500/30 px-3 py-1.5 rounded-md hover:bg-orange-50 dark:hover:bg-orange-500/10 transition-colors">
-                                        Rate
-                                    </button>
+
+                                @if ($order->status === 'delivered')
+                                    @if (in_array($order->id, $reviewedOrderIds))
+                                        <span class="text-xs text-slate-400">Reviewed</span>
+                                    @else
+                                        <button type="button"
+                                            data-order-id="{{ $order->id }}"
+                                            data-order-number="{{ $order->order_number }}"
+                                            onclick="openReviewModal(this.dataset.orderId, this.dataset.orderNumber)"
+                                            class="text-xs font-semibold text-[#1A1C4B] dark:text-white border border-slate-200 dark:border-slate-600 px-3 py-1.5 rounded-md hover:border-[#f97316] hover:text-[#f97316] transition-colors">
+                                            Rate
+                                        </button>
+                                    @endif
                                 @endif
                             </li>
                         @endforeach
@@ -393,48 +434,55 @@
             </div>
         </section>
 
-        <!-- ================= TIPS ================= -->
-        <section id="tour-tips" class="{{ $card }} overflow-hidden scroll-mt-28">
-            <div class="px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                    <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Tips &amp; how it works</h2>
-                    <p class="text-xs text-slate-500 mt-0.5">Everything you need to get the most out of your dashboard.</p>
-                </div>
-                <button type="button" id="replayTourBtn" class="inline-flex items-center gap-1.5 self-start sm:self-auto text-xs font-semibold text-[#1A1C4B] dark:text-white border border-slate-200 dark:border-slate-600 hover:border-[#f97316] hover:text-[#f97316] dark:hover:text-[#f97316] px-3 py-1.5 rounded-md transition-colors">
-                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3" stroke-linejoin="round" /></svg>
-                    Replay the tour
-                </button>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-px bg-slate-100 dark:bg-slate-700/60">
-                @foreach ($tips as $n => $tip)
-                    <div class="bg-white dark:bg-slate-800 p-5 sm:p-6 flex gap-4">
-                        <span class="w-9 h-9 rounded-lg bg-orange-50 dark:bg-orange-500/10 text-[#f97316] flex items-center justify-center shrink-0">
-                            <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{!! $tip['icon'] !!}</svg>
-                        </span>
-                        <div>
-                            <h3 class="text-sm font-semibold text-slate-900 dark:text-white"><span class="text-[#f97316] tabular-nums mr-1.5">{{ $n + 1 }}.</span>{{ $tip['title'] }}</h3>
-                            <p class="text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">{{ $tip['text'] }}</p>
-                        </div>
-                    </div>
-                @endforeach
-            </div>
-        </section>
-
         <!-- ================= REFERRAL ================= -->
-        <section id="tour-referral" class="rounded-xl border border-orange-200 dark:border-orange-500/30 bg-orange-50/70 dark:bg-orange-500/10 p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
+        <section id="tour-referral" class="{{ $card }} p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div class="max-w-lg">
                 <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Invite friends, earn points</h2>
-                <p class="text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                <p class="text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
                     Share your code. When a friend signs up with it, you earn bonus loyalty points for your next wash.
                 </p>
             </div>
             <div class="flex flex-wrap items-center gap-2 shrink-0">
-                <span id="referralCode" class="font-mono text-sm tracking-[0.2em] font-semibold text-[#1A1C4B] dark:text-white border border-orange-200 dark:border-orange-500/30 bg-white dark:bg-slate-900 px-4 py-2.5 rounded-lg">{{ $customer->referral_code ?? '------' }}</span>
-                <button type="button" id="referralBtn" onclick="copyReferral()" class="text-sm font-semibold bg-[#1A1C4B] hover:bg-[#25286a] text-white px-4 py-2.5 rounded-lg transition-colors">Copy</button>
-                <a href="{{ $shareUrl }}" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold bg-[#f97316] hover:bg-[#ea580c] text-white px-4 py-2.5 rounded-lg transition-colors">Share on WhatsApp</a>
+                <span id="referralCode" class="font-mono text-sm tracking-[0.2em] font-semibold text-[#1A1C4B] dark:text-white border border-slate-200 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 px-4 py-2.5 rounded-lg">{{ $customer->referral_code ?? '------' }}</span>
+                <button type="button" id="referralBtn" onclick="copyReferral()" class="text-sm font-medium border border-slate-200 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 px-4 py-2.5 rounded-lg transition-colors">Copy</button>
+                <a href="{{ $shareUrl }}" target="_blank" rel="noopener noreferrer" class="text-sm font-medium bg-[#1A1C4B] hover:bg-[#25286a] text-white px-4 py-2.5 rounded-lg transition-colors">Share on WhatsApp</a>
             </div>
         </section>
+
+        <!-- ================= HELP & TIPS (collapsible) ================= -->
+        <details id="tour-tips" class="group {{ $card }} overflow-hidden scroll-mt-28">
+            <summary class="list-none cursor-pointer select-none px-5 sm:px-6 py-4 flex items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+                <div>
+                    <h2 class="text-sm font-semibold text-[#1A1C4B] dark:text-white">Help and tips</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">How the dashboard works, and a replay of the welcome tour.</p>
+                </div>
+                <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </summary>
+
+            <div class="border-t border-slate-200 dark:border-slate-700">
+                <div class="px-5 sm:px-6 py-3 flex items-center justify-between gap-3 bg-slate-50 dark:bg-slate-900/40">
+                    <p class="text-xs text-slate-500">New here? Take the guided tour again.</p>
+                    <button type="button" id="replayTourBtn" class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A1C4B] dark:text-white border border-slate-200 dark:border-slate-600 hover:border-[#f97316] hover:text-[#f97316] dark:hover:text-[#f97316] bg-white dark:bg-slate-800 px-3 py-1.5 rounded-md transition-colors">
+                        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3" stroke-linejoin="round" /></svg>
+                        Replay the tour
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-px bg-slate-100 dark:bg-slate-700/60">
+                    @foreach ($tips as $n => $tip)
+                        <div class="bg-white dark:bg-slate-800 p-5 sm:p-6 flex gap-4">
+                            <span class="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-700 text-[#1A1C4B] dark:text-slate-200 flex items-center justify-center shrink-0">
+                                <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{!! $tip['icon'] !!}</svg>
+                            </span>
+                            <div>
+                                <h3 class="text-sm font-semibold text-slate-900 dark:text-white">{{ $tip['title'] }}</h3>
+                                <p class="text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">{{ $tip['text'] }}</p>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </details>
     </main>
 
     <!-- ================= FIRST-LOGIN TOUR ================= -->
@@ -476,11 +524,11 @@
                 <div>
                     <label class="{{ $label }} block mb-2">Rating</label>
                     <select name="rating" class="{{ $field }}">
-                        <option value="5">5 – Excellent</option>
-                        <option value="4">4 – Good</option>
-                        <option value="3">3 – Average</option>
-                        <option value="2">2 – Poor</option>
-                        <option value="1">1 – Very poor</option>
+                        <option value="5">5 - Excellent</option>
+                        <option value="4">4 - Good</option>
+                        <option value="3">3 - Average</option>
+                        <option value="2">2 - Poor</option>
+                        <option value="1">1 - Very poor</option>
                     </select>
                 </div>
                 <div>
@@ -503,7 +551,7 @@
                 We'll send a verification link to <strong class="text-slate-800 dark:text-slate-200">{{ $customer->email }}</strong>. Verifying unlocks online pickup requests.
             </p>
             <div class="mt-6 space-y-2">
-                <button type="button" onclick="resendVerification()" id="resendBtn" class="w-full bg-[#f97316] hover:bg-[#ea580c] text-white text-sm font-semibold py-2.5 rounded-md transition-colors disabled:opacity-60">Send verification link</button>
+                <button type="button" onclick="resendVerification()" id="resendBtn" class="w-full bg-[#1A1C4B] hover:bg-[#25286a] text-white text-sm font-medium py-2.5 rounded-md transition-colors disabled:opacity-60">Send verification link</button>
                 <button type="button" onclick="closeModal('verificationModal')" class="w-full text-sm font-medium text-slate-600 dark:text-slate-300 py-2.5 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors">Close</button>
             </div>
         </div>
@@ -753,20 +801,27 @@
         window.location.href = '/login';
     }
 
-    // ---------- First-login tour ----------
+    // ---------- Welcome tour + collapsible tips ----------
     (function () {
         const CUSTOMER_ID = @json($customer->id);
         const FIRST_NAME  = @json($firstName);
         const TOUR_KEY    = 'freshmark_tour_done_' + CUSTOMER_ID;
 
+        const tipsPanel = document.getElementById('tour-tips');
+
+        // The tips panel is open for first-time visitors and stays closed once the tour has been seen
+        let tourSeen = true;
+        try { tourSeen = !!localStorage.getItem(TOUR_KEY); } catch (_) { tourSeen = true; }
+        tipsPanel.open = !tourSeen;
+
         const steps = [
-            { target: null,                title: 'Welcome to FreshMark, ' + FIRST_NAME + '!', body: 'Take a quick 30-second tour of your dashboard. You can skip it any time and replay it later from the Tips section.' },
-            { target: '#tour-new-order',   title: 'Start a new order',        body: 'This is where every order begins. Pick your garments, choose a pickup time and address, and we will come to you.' },
-            { target: '#tour-stats',       title: 'Your numbers at a glance', body: 'See your active orders, how many you have completed, and your loyalty points with progress towards your next reward.' },
-            { target: '#tour-active',      title: 'Track every order',        body: 'Each active order shows its stage: Received, Washing, Drying, Ironing and Ready. A barcode appears here when it is ready to collect.' },
-            { target: '#tour-referral',    title: 'Share and earn',           body: 'Send your referral code to friends. When they sign up with it, you earn bonus loyalty points.' },
-            { target: '#tour-tips',        title: 'Tips are always here',     body: 'Not sure how something works? This section explains it, and you can replay this tour whenever you like.' },
-            { target: '#tour-profile',     title: 'Profile and sign out',     body: 'Update your phone, email or password with the person icon, and sign out safely with the arrow icon. That is it, enjoy!' }
+            { target: null,              title: 'Welcome to FreshMark, ' + FIRST_NAME + '!', body: 'Take a quick tour of your dashboard. You can skip it at any time and replay it later from Help and tips.' },
+            { target: '#tour-new-order', title: 'Start a new order',        body: 'Every order begins here. Pick your garments, choose a pickup time and address, and we will collect them.' },
+            { target: '#tour-stats',     title: 'Your numbers at a glance', body: 'See your active orders, your total orders, and your loyalty points with progress towards your next reward.' },
+            { target: '#tour-active',    title: 'Track every order',        body: 'Online orders show Requested, Picked up, Washing, Drying, Ironing and Ready. Store drop-offs start at Received. A barcode appears when your order is ready.' },
+            { target: '#tour-referral',  title: 'Share and earn',           body: 'Send your referral code to friends. When they sign up with it, you earn bonus loyalty points.' },
+            { target: '#tour-tips',      title: 'Help is always here',      body: 'This panel collapses after the tour. Open it any time to read the tips or replay this tour.' },
+            { target: '#tour-profile',   title: 'Profile and sign out',     body: 'Update your phone, email or password with the person icon, and sign out with the arrow icon. That is it, enjoy!' }
         ];
 
         const $ = (id) => document.getElementById(id);
@@ -789,7 +844,6 @@
 
             const el = step.target ? document.querySelector(step.target) : null;
             if (!el) {
-                // Welcome step (or a missing target): dim everything and centre the card
                 hl.style.left = (vw / 2) + 'px'; hl.style.top = (vh / 2) + 'px';
                 hl.style.width = '0px'; hl.style.height = '0px';
                 pop.style.left = Math.max(12, (vw - popW) / 2) + 'px';
@@ -805,9 +859,9 @@
             hl.style.height = (r.height + pad * 2) + 'px';
 
             let top;
-            if (r.bottom + pad + 14 + popH <= vh - 12) top = r.bottom + pad + 14;           // below the target
-            else if (r.top - pad - 14 - popH >= 12) top = r.top - pad - 14 - popH;          // above it
-            else top = Math.max(12, (vh - popH) / 2);                                       // no room: centre
+            if (r.bottom + pad + 14 + popH <= vh - 12) top = r.bottom + pad + 14;
+            else if (r.top - pad - 14 - popH >= 12) top = r.top - pad - 14 - popH;
+            else top = Math.max(12, (vh - popH) / 2);
             pop.style.top = top + 'px';
             pop.style.left = Math.min(Math.max(12, r.left), Math.max(12, vw - popW - 12)) + 'px';
         }
@@ -831,6 +885,7 @@
             running = false;
             overlay.classList.add('hidden');
             markDone();
+            tipsPanel.open = false;          // collapse the tips once the tour is finished or skipped
             window.scrollTo({ top: 0 });
         }
 
@@ -857,9 +912,7 @@
 
         // Auto-start once, the first time this customer opens the dashboard in this browser
         window.addEventListener('load', () => {
-            let seen = true;
-            try { seen = !!localStorage.getItem(TOUR_KEY); } catch (_) { seen = true; }   // storage blocked: do not nag
-            if (!seen) setTimeout(start, 700);
+            if (!tourSeen) setTimeout(start, 700);
         });
     })();
 </script>
