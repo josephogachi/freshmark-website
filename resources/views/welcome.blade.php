@@ -22,7 +22,6 @@
     }
     $heroText = $cfg('hero_description', 'Washing, dry cleaning and ironing collected from your door, cleaned with care and tracked at every stage until it is back with you.');
 
-    $heroEyebrow  = $cfg('hero_eyebrow', 'Laundry & dry cleaning · Kitengela');
     $ctaPrimary   = $cfg('hero_cta_primary_text', 'Request an order');
     $ctaSecondary = $cfg('hero_cta_secondary_text', 'View services');
 
@@ -85,7 +84,7 @@
         ];
     }
 
-    /* Photos: CMS mosaic first, then service photos */
+    /* Photos for the hero mosaic: admin photo list first, then service photos */
     $photos = [];
     foreach (preg_split('/[\r\n,]+/', (string) $cfg('hero_mosaic_images', '')) ?: [] as $p) {
         $p = trim($p);
@@ -104,8 +103,33 @@
     }));
     $photos = array_slice($photos, 0, 12);
 
-    $heroPhotos  = array_slice($photos, 0, 3);
-    $stripPhotos = count($photos) >= 5 ? $photos : [];
+    // Mosaic tiles: photos with calm brand word tiles between them
+    $brandTiles = [
+        ['Pressed',   'bg-[#14163F] text-white'],
+        ['Folded',    'bg-[#CDEEF7] text-[#14163F]'],
+        ['Delivered', 'bg-white text-[#14163F] border border-[#BFE6F2]'],
+        ['Tracked',   'bg-[#0B8DB5] text-white'],
+        ['Fresh',     'bg-[#E6F7FC] text-[#14163F]'],
+        ['Kitengela', 'bg-[#14163F] text-white'],
+    ];
+    $tiles = [];
+    $b = 0;
+    foreach ($photos as $i => $p) {
+        $tiles[] = ['type' => 'img'] + $p;
+        if (($i + 1) % 3 === 0 && $b < count($brandTiles)) {
+            $tiles[] = ['type' => 'brand', 'text' => $brandTiles[$b][0], 'cls' => $brandTiles[$b][1]];
+            $b++;
+        }
+    }
+    while (count($tiles) < 12) {
+        $bt = $brandTiles[$b % count($brandTiles)];
+        $tiles[] = ['type' => 'brand', 'text' => $bt[0], 'cls' => $bt[1]];
+        $b++;
+    }
+    $mosaicCols = [[], [], [], []];
+    foreach ($tiles as $i => $tile) $mosaicCols[$i % 4][] = $tile;
+    $mosaicSpeeds  = [46, 60, 52, 66];
+    $mosaicAspects = ['aspect-[4/3]', 'aspect-square', 'aspect-[3/2]', 'aspect-[5/4]'];
 
     $whyImage = $resolveUrl($cfg('why_image')) ?: ($photos[1]['src'] ?? ($photos[0]['src'] ?? null));
 
@@ -123,13 +147,14 @@
                 ->where('reviews.comment', '!=', '')
                 ->where('reviews.rating', '>=', 4)
                 ->orderByDesc('reviews.created_at')
-                ->limit(3)
-                ->select('reviews.rating', 'reviews.comment', 'customers.name')
+                ->limit(6)
+                ->select('reviews.rating', 'reviews.comment', 'reviews.created_at', 'customers.name')
                 ->get();
         }
     } catch (\Throwable $e) {
         \Log::error('Homepage reviews load failed: ' . $e->getMessage());
     }
+    $reviewCount = $testimonials->count();
 
     /* ---- Editable text blocks (CMS keys, with defaults) ---- */
     $trustHeading = $cfg('trust_heading', 'Trusted by families and businesses in Kitengela');
@@ -139,6 +164,7 @@
         $n = $i + 1;
         $stats[] = ['value' => max(0, (int) preg_replace('/\D/', '', (string) $cfg("stat_{$n}_value", $dv))), 'label' => $cfg("stat_{$n}_label", $dl)];
     }
+    $revHeading = $cfg('reviews_heading', 'What our customers say');
 
     $svEyebrow = $cfg('services_eyebrow', 'What we clean');
     $svHigh    = $cfg('services_heading_highlight', 'Laundry & dry cleaning');
@@ -151,19 +177,15 @@
     $howDesc    = $cfg('how_description', 'Four simple steps. You choose the time, we do the heavy lifting.');
 
     $stepDefaults = [
-        ['Request',            'Choose your garments, a pickup time and your address from your dashboard.',
-         '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>'],
-        ['We collect',         'Our rider comes to your door in Kitengela at the time you chose.',
-         '<path d="M1 3h15v13H1zM16 8h4l3 3v5h-7z"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/>'],
-        ['We clean and press', 'Dry cleaning, washing and ironing by our team, tracked at every stage.',
-         '<rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M8 6h.01M12 6h.01"/>'],
-        ['Back at your door',  'We message you the moment it is ready. Collect with your barcode or have it delivered.',
-         '<path d="M3 11l9-8 9 8v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/><path d="M9 22V12h6v10"/>'],
+        ['Request',            'Choose your garments, a pickup time and your address from your dashboard.'],
+        ['We collect',         'Our rider comes to your door in Kitengela at the time you chose.'],
+        ['We clean and press', 'Dry cleaning, washing and ironing by our team, tracked at every stage.'],
+        ['Back at your door',  'We message you the moment it is ready. Collect with your barcode or have it delivered.'],
     ];
     $steps = [];
-    foreach ($stepDefaults as $i => [$dt, $dd, $di]) {
+    foreach ($stepDefaults as $i => [$dt, $dd]) {
         $n = $i + 1;
-        $steps[] = ['t' => $cfg("step_{$n}_title", $dt), 'd' => $cfg("step_{$n}_text", $dd), 'icon' => $di];
+        $steps[] = ['t' => $cfg("step_{$n}_title", $dt), 'd' => $cfg("step_{$n}_text", $dd)];
     }
 
     // Same stages the customer dashboard shows for online orders
@@ -187,9 +209,6 @@
         $n = $i + 1;
         $whys[] = ['t' => $cfg("why_{$n}_title", $dt), 'd' => $cfg("why_{$n}_text", $dd), 'icon' => $whyIcons[$i]];
     }
-
-    $revEyebrow = $cfg('reviews_eyebrow', 'Customer words');
-    $revHeading = $cfg('reviews_heading', 'What Kitengela says about us');
 
     $serviceNames = collect($serviceRows)->pluck('name')->map(fn ($n) => mb_strtolower($n))->implode(', ');
 
@@ -272,34 +291,38 @@
     $jsonFlags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG;
 
     /* ---- Look and feel: one place to change the palette ----
-       navy  #14163F  text and the dark closing section
-       aqua  #0B8DB5 / #0EA5C6 accents, soft tints for backgrounds
-       orange #F97316 only on the main action buttons                */
-    $eyebrow    = 'inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-[#0B7A9E]';
+       navy   #14163F  text and the dark closing section
+       aqua   #0B8DB5 / #0EA5C6 accents, soft tints for backgrounds
+       orange #F97316  only on the main action buttons
+       corners: 3px on cards and buttons                              */
+    $eyebrow    = 'text-[11px] font-semibold uppercase tracking-[0.18em] text-[#0B7A9E]';
     $h2Class    = 'font-extrabold tracking-[-0.025em] leading-[1.08] text-[#14163F]';
     $h2Style    = 'font-size: clamp(1.75rem, 5.4vw, 3rem);';
-    $btnPrimary = 'inline-flex items-center justify-center gap-2 h-12 px-7 rounded-full bg-[#F97316] hover:bg-[#EA580C] text-white text-sm font-semibold shadow-[0_10px_24px_-10px_rgba(249,115,22,0.7)] transition';
-    $btnGhost   = 'inline-flex items-center justify-center gap-2 h-12 px-7 rounded-full bg-white border border-[#14163F]/15 hover:border-[#0EA5C6] text-[#14163F] text-sm font-semibold transition';
+    $btnPrimary = 'inline-flex items-center justify-center gap-2 h-12 px-7 rounded-[3px] bg-[#F97316] hover:bg-[#EA580C] text-white text-sm font-semibold transition';
+    $btnGhost   = 'inline-flex items-center justify-center gap-2 h-12 px-7 rounded-[3px] bg-white border border-[#14163F]/20 hover:border-[#0EA5C6] text-[#14163F] text-sm font-semibold transition';
 
+    // [left %, size px, duration s, delay s, hide on phones (1/0)]
     $bubbles = [
         [6, 18, 14, 0, 0], [14, 46, 19, 3, 0], [24, 12, 11, 6, 1], [33, 30, 16, 1, 0],
         [44, 60, 22, 8, 1], [53, 16, 12, 4, 1], [63, 38, 18, 2, 0], [72, 22, 13, 7, 1],
         [81, 54, 21, 5, 0], [88, 14, 10, 9, 1], [93, 34, 17, 0, 1], [3, 40, 20, 10, 1],
     ];
     $bubblesSmall = [[10, 26, 15, 0, 0], [28, 14, 12, 4, 1], [50, 44, 20, 2, 0], [68, 18, 13, 6, 1], [84, 34, 17, 1, 0], [95, 12, 11, 8, 1]];
+    $tileBubbles  = [[12, 20, 9, 0], [38, 12, 7, 2], [62, 26, 11, 1], [84, 14, 8, 3]];
 
     $wave = fn (string $fill, string $class = '') =>
         '<div class="fm-wave-wrap ' . $class . '" aria-hidden="true"><svg class="fm-wave" viewBox="0 0 2880 80" preserveAspectRatio="none"><path fill="' . $fill . '" d="M0,40 C180,80 360,0 720,40 C1080,80 1260,0 1440,40 C1620,80 1800,0 2160,40 C2520,80 2700,0 2880,40 L2880,80 L0,80 Z"/></svg></div>';
 
-    $tints = ['#E6F6FB', '#E8F7F1', '#FFF4E5', '#EEF0FB'];
+    $tints = ['#DDF2F9', '#E3F6EF', '#EAF0FB', '#E6F7FC'];
     $drop  = '<path d="M12 2.5s6.5 7 6.5 11.5a6.5 6.5 0 11-13 0C5.5 9.5 12 2.5 12 2.5z"/>';
+    $star  = '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>';
 @endphp
 
 <x-slot name="head">
     <meta name="description" content="{{ $metaDescription }}">
     <meta name="robots" content="index, follow, max-image-preview:large">
     <link rel="canonical" href="{{ url('/') }}">
-    <meta name="theme-color" content="#EAF8FD">
+    <meta name="theme-color" content="#E3F6FB">
 
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="{{ $businessName }}">
@@ -339,19 +362,44 @@
     }
 
     /* ---- Waves ---- */
-    .fm-wave-wrap { overflow: hidden; line-height: 0; height: clamp(28px, 5vw, 64px); }
+    .fm-wave-wrap { overflow: hidden; line-height: 0; height: clamp(28px, 5vw, 60px); }
     .fm-wave { width: 200%; height: 100%; animation: fmWave 18s linear infinite; }
     @keyframes fmWave { to { transform: translateX(-50%); } }
 
-    /* ---- Floating chip and photo drift ---- */
-    .fm-float   { animation: fmFloat 6s ease-in-out infinite; }
-    .fm-float-2 { animation: fmFloat 7.5s ease-in-out -2s infinite; }
-    @keyframes fmFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
+    /* ---- Services background: drifting light ---- */
+    .fm-blob {
+        position: absolute; border-radius: 9999px; filter: blur(46px); opacity: .55; pointer-events: none;
+        animation: fmBlob 24s ease-in-out infinite alternate; will-change: transform;
+    }
+    @keyframes fmBlob { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(var(--bx, 60px), var(--by, -40px), 0) scale(1.18); } }
 
-    /* ---- Gallery strip ---- */
-    .fm-marquee { animation: fmMarquee 48s linear infinite; width: max-content; }
-    .fm-strip:hover .fm-marquee { animation-play-state: paused; }
-    @keyframes fmMarquee { to { transform: translateX(-50%); } }
+    /* ---- Hero mosaic (short, fades into the page) ---- */
+    .fm-fade {
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 24%, #000 52%, transparent 100%);
+                mask-image: linear-gradient(to bottom, transparent 0, #000 24%, #000 52%, transparent 100%);
+    }
+    .fm-col { animation: fmUp var(--dur, 50s) linear infinite; will-change: transform; }
+    .fm-col.fm-rev { animation-name: fmDown; }
+    .fm-mosaic:hover .fm-col { animation-play-state: paused; }
+    @keyframes fmUp   { from { transform: translateY(0); }    to { transform: translateY(-50%); } }
+    @keyframes fmDown { from { transform: translateY(-50%); } to { transform: translateY(0); } }
+
+    /* ---- Review book: the top page turns over its left spine ---- */
+    .fm-page {
+        transform-origin: left center;
+        backface-visibility: hidden; -webkit-backface-visibility: hidden;
+        transition: transform .8s cubic-bezier(.45, .05, .25, 1), opacity .6s ease, box-shadow .8s ease;
+        will-change: transform;
+    }
+    .fm-page.is-flip { box-shadow: 22px 10px 34px -14px rgba(20, 22, 63, .4); }
+
+    /* ---- Service cards: water rises on hover ---- */
+    .fm-fill {
+        position: absolute; inset: 0; z-index: 0; pointer-events: none;
+        background: linear-gradient(to top, #CDEEF7, #EAF8FC);
+        transform: translateY(101%); transition: transform .6s cubic-bezier(.3, .7, .2, 1);
+    }
+    .fm-card:hover .fm-fill, .fm-card:focus-visible .fm-fill { transform: translateY(0); }
 
     /* ---- Horizontal slider ---- */
     .fm-noscroll { scrollbar-width: none; -ms-overflow-style: none; }
@@ -371,8 +419,10 @@
     @keyframes fmFill  { 0% { width: 0; opacity: 1; } 83.3% { width: 100%; opacity: 1; } 97% { width: 100%; opacity: 1; } 100% { width: 100%; opacity: 0; } }
 
     @media (prefers-reduced-motion: reduce) {
-        .fm-bubble, .fm-wave, .fm-float, .fm-float-2, .fm-marquee, .fm-stage-dot, .fm-stage-label, .fm-line-fill { animation: none !important; }
+        .fm-bubble, .fm-wave, .fm-blob, .fm-col, .fm-stage-dot, .fm-stage-label, .fm-line-fill { animation: none !important; }
         .fm-bubble { display: none; }
+        .fm-copy-2 { display: none; }
+        .fm-page, .fm-fill { transition: none; }
         .fm-js [data-reveal] { opacity: 1; transform: none; transition: none; }
         .fm-stage-label { opacity: 1; }
         .fm-line-fill { display: none; }
@@ -388,9 +438,9 @@
         <div x-data="promoModal()" x-cloak>
             <div x-show="show" style="display: none;" @keydown.escape.window="close()"
                 class="fixed inset-0 z-[100] flex items-center justify-center bg-[#14163F]/80 p-4">
-                <div class="relative w-full max-w-[480px] aspect-square bg-white shadow-2xl rounded-2xl overflow-hidden">
+                <div class="relative w-full max-w-[480px] aspect-square bg-white shadow-2xl rounded-[3px] overflow-hidden">
                     <button type="button" @click="close()" aria-label="Close promotion"
-                        class="absolute top-3 right-3 z-10 w-10 h-10 rounded-full bg-[#14163F] text-white text-xl leading-none hover:bg-[#0B8DB5] transition-colors">&times;</button>
+                        class="absolute top-3 right-3 z-10 w-10 h-10 rounded-[3px] bg-[#14163F] text-white text-xl leading-none hover:bg-[#0B8DB5] transition-colors">&times;</button>
                     <a href="{{ $promoLink }}" @click="close()" class="block w-full h-full">
                         <img src="{{ $promoImage }}" alt="Special promotion" class="w-full h-full object-cover">
                     </a>
@@ -400,238 +450,260 @@
     @endif
 
     {{-- ================= 1. HERO ================= --}}
-    <section class="relative overflow-hidden bg-gradient-to-b from-[#E6F7FC] via-[#F2FBFE] to-white">
+    <section class="relative overflow-hidden bg-gradient-to-b from-[#E3F6FB] via-[#F0FAFD] to-white">
 
-        {{-- Bubbles --}}
         <div class="absolute inset-0 pointer-events-none" aria-hidden="true">
             @foreach ($bubbles as [$bx, $bs, $bd, $bl, $extra])
                 <span class="fm-bubble {{ $extra ? 'hidden sm:block' : '' }}"
-                    style="left: {{ $bx }}%; width: {{ $bs }}px; height: {{ $bs }}px; --dur: {{ $bd }}s; --rise: -760px; animation-delay: -{{ $bl }}s;"></span>
+                    style="left: {{ $bx }}%; width: {{ $bs }}px; height: {{ $bs }}px; --dur: {{ $bd }}s; --rise: -700px; animation-delay: -{{ $bl }}s;"></span>
             @endforeach
         </div>
 
-        <div class="relative max-w-6xl mx-auto px-5 sm:px-8 pt-10 sm:pt-16 pb-24 sm:pb-32 grid lg:grid-cols-2 gap-10 lg:gap-14 items-center">
+        <div class="relative max-w-6xl mx-auto px-5 sm:px-8 pt-14 sm:pt-20 text-center">
+            <h1 class="font-extrabold tracking-[-0.03em] leading-[1.04] text-[#14163F]" style="font-size: clamp(2.4rem, 9vw, 4.6rem);">
+                @if ($heading1 !== '')<span class="block">{{ $heading1 }}</span>@endif
+                @if ($heading2 !== '')<span class="block text-[#0B8DB5]">{{ $heading2 }}</span>@endif
+            </h1>
 
-            {{-- Copy --}}
-            <div class="text-center lg:text-left">
-                <p class="inline-flex items-center gap-2 rounded-full bg-white/80 border border-[#BFE6F2] px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0B7A9E]">
-                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{!! $drop !!}</svg>
-                    {{ $heroEyebrow }}
-                </p>
+            <p class="mt-5 mx-auto max-w-2xl text-base sm:text-lg leading-relaxed text-[#14163F]/70">{{ $heroText }}</p>
 
-                <h1 class="mt-5 font-extrabold tracking-[-0.03em] leading-[1.04] text-[#14163F]" style="font-size: clamp(2.3rem, 9vw, 4.3rem);">
-                    @if ($heading1 !== '')<span class="block">{{ $heading1 }}</span>@endif
-                    @if ($heading2 !== '')<span class="block text-[#0B8DB5]">{{ $heading2 }}</span>@endif
-                </h1>
-
-                <p class="mt-5 mx-auto lg:mx-0 max-w-xl text-base sm:text-lg leading-relaxed text-[#14163F]/70">{{ $heroText }}</p>
-
-                <div class="mt-8 flex flex-col sm:flex-row gap-3 sm:justify-center lg:justify-start">
-                    <a href="{{ $orderHref }}" class="{{ $btnPrimary }}">
-                        {{ $ctaPrimary }}
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </a>
-                    <a href="#services" class="{{ $btnGhost }}">{{ $ctaSecondary }}</a>
-                </div>
-
-                <ul class="mt-8 flex flex-wrap justify-center lg:justify-start gap-x-6 gap-y-2 text-[13px] font-medium text-[#14163F]/70">
-                    @if ($ratingAvg)
-                        <li class="inline-flex items-center gap-1.5">
-                            <svg class="w-4 h-4 text-[#0EA5C6]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-                            {{ number_format($ratingAvg, 1) }} from {{ number_format($ratingCount) }} {{ \Illuminate\Support\Str::plural('review', $ratingCount) }}
-                        </li>
-                    @endif
-                    <li class="inline-flex items-center gap-1.5">
-                        <svg class="w-4 h-4 text-[#0EA5C6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                        Pickup and delivery
-                    </li>
-                    <li class="inline-flex items-center gap-1.5">
-                        <svg class="w-4 h-4 text-[#0EA5C6]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 6L9 17l-5-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                        Live order tracking
-                    </li>
-                </ul>
-            </div>
-
-            {{-- Visual --}}
-            <div class="relative mx-auto w-full max-w-sm sm:max-w-md lg:max-w-none px-2 sm:px-0">
-                {{-- splash blob --}}
-                <svg class="absolute -inset-6 sm:-inset-10 w-[calc(100%+3rem)] sm:w-[calc(100%+5rem)] h-[calc(100%+3rem)] sm:h-[calc(100%+5rem)] text-[#CDEEF7]" viewBox="0 0 400 400" preserveAspectRatio="none" aria-hidden="true">
-                    <path fill="currentColor" opacity=".65" d="M63 140c30-70 120-96 188-70 70 27 112 100 84 170-26 66-96 112-170 104C99 337 22 302 20 235c-1-40 25-62 43-95z"/>
-                </svg>
-
-                @if (count($heroPhotos) > 0)
-                    <div class="relative aspect-[5/4] sm:aspect-[4/4.4] overflow-hidden bg-white shadow-[0_30px_60px_-30px_rgba(11,141,181,0.55)] rounded-[2rem_2rem_2rem_5rem] ring-4 ring-white">
-                        <img src="{{ $heroPhotos[0]['src'] }}" alt="{{ $heroPhotos[0]['alt'] }}" fetchpriority="high" decoding="async" class="w-full h-full object-cover">
-                    </div>
-
-                    @if (isset($heroPhotos[1]))
-                        <div class="fm-float absolute -bottom-5 -left-1 sm:-left-6 w-24 h-24 sm:w-32 sm:h-32 rounded-full overflow-hidden ring-4 ring-white shadow-xl bg-white">
-                            <img src="{{ $heroPhotos[1]['src'] }}" alt="{{ $heroPhotos[1]['alt'] }}" loading="lazy" decoding="async" class="w-full h-full object-cover">
-                        </div>
-                    @endif
-                    @if (isset($heroPhotos[2]))
-                        <div class="fm-float-2 absolute -top-4 -right-1 sm:-right-5 w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden ring-4 ring-white shadow-xl bg-white">
-                            <img src="{{ $heroPhotos[2]['src'] }}" alt="{{ $heroPhotos[2]['alt'] }}" loading="lazy" decoding="async" class="w-full h-full object-cover">
-                        </div>
-                    @endif
-                @else
-                    {{-- Illustration shown until photos are uploaded in the admin --}}
-                    <svg class="relative w-full h-auto" viewBox="0 0 400 400" role="img" aria-label="Washing machine with soap bubbles">
-                        <defs>
-                            <clipPath id="fmDrum"><circle cx="200" cy="215" r="58"/></clipPath>
-                            <linearGradient id="fmWater" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7DD3F0"/><stop offset="1" stop-color="#0EA5C6"/></linearGradient>
-                        </defs>
-                        <rect x="105" y="60" width="190" height="270" rx="26" fill="#fff" stroke="#BFE6F2" stroke-width="3"/>
-                        <rect x="105" y="60" width="190" height="52" rx="26" fill="#F2FBFE" stroke="#BFE6F2" stroke-width="3"/>
-                        <circle cx="140" cy="86" r="7" fill="#0EA5C6"/><circle cx="165" cy="86" r="7" fill="#CDEEF7"/>
-                        <rect x="215" y="79" width="62" height="14" rx="7" fill="#CDEEF7"/>
-                        <circle cx="200" cy="215" r="74" fill="#F2FBFE" stroke="#BFE6F2" stroke-width="3"/>
-                        <circle cx="200" cy="215" r="58" fill="#E6F7FC"/>
-                        <g clip-path="url(#fmDrum)">
-                            <path fill="url(#fmWater)" opacity=".85" d="M130 215c18-12 34 12 52 0s34 12 52 0 34 12 52 0v70h-156z">
-                                <animateTransform attributeName="transform" type="translate" values="0 0;-26 0;0 0" dur="5s" repeatCount="indefinite"/>
-                            </path>
-                        </g>
-                        <circle cx="200" cy="215" r="58" fill="none" stroke="#BFE6F2" stroke-width="4"/>
-                        <circle cx="318" cy="130" r="22" fill="#fff" stroke="#BFE6F2" stroke-width="3"/><circle cx="310" cy="122" r="5" fill="#E6F7FC"/>
-                        <circle cx="338" cy="190" r="13" fill="#fff" stroke="#BFE6F2" stroke-width="3"/>
-                        <circle cx="76" cy="170" r="17" fill="#fff" stroke="#BFE6F2" stroke-width="3"/><circle cx="71" cy="165" r="4" fill="#E6F7FC"/>
-                        <circle cx="92" cy="250" r="10" fill="#fff" stroke="#BFE6F2" stroke-width="3"/>
-                    </svg>
-                @endif
-
-                {{-- status chip --}}
-                <div class="fm-float absolute -bottom-6 right-0 sm:-right-4 flex items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-[0_18px_40px_-18px_rgba(20,22,63,0.4)] border border-[#E3F3F9]">
-                    <span class="relative flex w-9 h-9 items-center justify-center rounded-full bg-[#E6F7FC] text-[#0B8DB5]">
-                        <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{!! $drop !!}</svg>
-                    </span>
-                    <span class="leading-tight">
-                        <span class="block text-[10px] font-semibold uppercase tracking-wider text-[#14163F]/50">Your order</span>
-                        <span class="block text-sm font-bold text-[#14163F]">Fresh and tracked</span>
-                    </span>
-                </div>
+            <div class="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
+                <a href="{{ $orderHref }}" class="{{ $btnPrimary }}">
+                    {{ $ctaPrimary }}
+                    <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </a>
+                <a href="#services" class="{{ $btnGhost }}">{{ $ctaSecondary }}</a>
             </div>
         </div>
 
-        <div class="absolute bottom-0 inset-x-0">{!! $wave('#ffffff') !!}</div>
-    </section>
-
-    {{-- ================= 2. TRUST NUMBERS ================= --}}
-    <section class="bg-white">
-        <div class="max-w-5xl mx-auto px-5 sm:px-8 pt-4 pb-14 sm:pb-20" data-reveal>
-            <h2 class="text-center text-base sm:text-lg font-semibold text-[#14163F]/70">{{ $trustHeading }}</h2>
-            <dl class="mt-8 grid grid-cols-3 divide-x divide-[#14163F]/10 text-center">
-                @foreach ($stats as $stat)
-                    <div class="px-2 sm:px-6">
-                        <dd class="font-extrabold tracking-[-0.03em] leading-none tabular-nums text-[#14163F]" style="font-size: clamp(1.9rem, 7vw, 3.4rem);" x-data="animatedNumber({{ $stat['value'] }})">
-                            <span x-text="value">{{ $stat['value'] }}</span><span class="text-[#0EA5C6]">+</span>
-                        </dd>
-                        <dt class="mt-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.12em] text-[#14163F]/50">{{ $stat['label'] }}</dt>
-                    </div>
-                @endforeach
-            </dl>
-        </div>
-    </section>
-
-    {{-- ================= 3. SERVICES (horizontal slider) ================= --}}
-    <section id="services" class="bg-[#F4FBFD] py-16 sm:py-24 scroll-mt-16" x-data="slider()">
-        <div class="max-w-6xl mx-auto px-5 sm:px-8">
-            <div class="flex flex-wrap items-end justify-between gap-6" data-reveal>
-                <div class="max-w-2xl">
-                    <p class="{{ $eyebrow }}">{{ $svEyebrow }}</p>
-                    <h2 class="mt-3 {{ $h2Class }}" style="{{ $h2Style }}">
-                        <span class="text-[#0B8DB5]">{{ $svHigh }}</span> {{ $svRest }}
-                    </h2>
-                    <p class="mt-4 text-base leading-relaxed text-[#14163F]/65">{{ $svDesc }}</p>
-                </div>
-
-                <div class="hidden sm:flex items-center gap-2">
-                    <button type="button" @click="go(-1)" :disabled="!canPrev" aria-label="Previous services"
-                        class="w-11 h-11 rounded-full border border-[#14163F]/15 bg-white flex items-center justify-center text-[#14163F] hover:border-[#0EA5C6] disabled:opacity-35 disabled:cursor-not-allowed transition">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                    <button type="button" @click="go(1)" :disabled="!canNext" aria-label="Next services"
-                        class="w-11 h-11 rounded-full border border-[#14163F]/15 bg-white flex items-center justify-center text-[#14163F] hover:border-[#0EA5C6] disabled:opacity-35 disabled:cursor-not-allowed transition">
-                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        {{-- Track bleeds to the screen edge on phones so the next card peeks in --}}
-        <div class="mt-8 sm:mt-10 max-w-6xl mx-auto sm:px-8">
-            <ul x-ref="track" @scroll.passive="update()"
-                class="fm-noscroll flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth px-5 sm:px-0 scroll-px-5 pb-2">
-                @foreach ($serviceRows as $i => $svc)
-                    <li data-card class="snap-start shrink-0 w-[80%] sm:w-[calc(50%-8px)] lg:w-[calc(33.333%-11px)]">
-                        <a href="{{ $svc['id'] ? '/service?id=' . $svc['id'] : '/services' }}"
-                            class="group h-full flex flex-col rounded-3xl bg-white border border-[#DDEFF6] overflow-hidden shadow-[0_14px_34px_-24px_rgba(11,141,181,0.45)] hover:-translate-y-1 hover:shadow-[0_22px_44px_-22px_rgba(11,141,181,0.55)] transition duration-300">
-
-                            <div class="relative aspect-[4/3] overflow-hidden">
-                                @if ($svc['image'])
-                                    <img src="{{ $svc['image'] }}" alt="{{ $svc['name'] }} in Kitengela" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700">
-                                @else
-                                    <div class="relative w-full h-full overflow-hidden" style="background: {{ $tints[$i % 4] }};">
-                                        <span class="absolute -right-8 -top-8 w-40 h-40 rounded-full border-[14px] border-white/70"></span>
-                                        <span class="absolute right-10 bottom-6 w-16 h-16 rounded-full border-[8px] border-white/80"></span>
-                                        <span class="absolute left-6 top-6 w-9 h-9 rounded-full bg-white/70"></span>
-                                        <span class="absolute left-6 bottom-5 text-5xl font-extrabold tabular-nums text-[#14163F]/80">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</span>
+        {{-- Short mosaic that fades in and out so the hero melts into the next section --}}
+        <div class="relative max-w-6xl mx-auto px-5 sm:px-8 mt-8 sm:mt-10">
+            <div class="fm-mosaic fm-fade relative h-[230px] sm:h-[290px] lg:h-[340px] overflow-hidden">
+                <div class="grid grid-cols-3 sm:grid-cols-4 gap-2 sm:gap-3 h-full">
+                    @foreach ($mosaicCols as $ci => $col)
+                        <div class="h-full overflow-hidden {{ $ci === 3 ? 'hidden sm:block' : '' }}">
+                            <div class="fm-col {{ $ci % 2 === 1 ? 'fm-rev' : '' }}" style="--dur: {{ $mosaicSpeeds[$ci] }}s;">
+                                @foreach ([1, 2] as $copy)
+                                    <div class="{{ $copy === 2 ? 'fm-copy-2' : '' }}" @if ($copy === 2) aria-hidden="true" @endif>
+                                        @foreach ($col as $ti => $tile)
+                                            @php $aspect = $mosaicAspects[($ci * 2 + $ti) % 4]; @endphp
+                                            @if ($tile['type'] === 'img')
+                                                <div class="mb-2 sm:mb-3 overflow-hidden rounded-[3px] bg-[#CDEEF7] {{ $aspect }}">
+                                                    <img src="{{ $tile['src'] }}" alt="{{ $copy === 1 ? $tile['alt'] : '' }}" loading="lazy" decoding="async" class="w-full h-full object-cover">
+                                                </div>
+                                            @else
+                                                <div class="mb-2 sm:mb-3 rounded-[3px] p-3 sm:p-5 flex items-end {{ $aspect }} {{ $tile['cls'] }}">
+                                                    <span class="text-lg sm:text-2xl font-extrabold tracking-tight leading-none">{{ $tile['text'] }}<span class="text-[#0EA5C6]">.</span></span>
+                                                </div>
+                                            @endif
+                                        @endforeach
                                     </div>
-                                @endif
+                                @endforeach
                             </div>
-
-                            <div class="flex-1 flex flex-col p-5 sm:p-6">
-                                <h3 class="text-lg sm:text-xl font-extrabold tracking-tight text-[#14163F]">{{ $svc['name'] }}</h3>
-                                @if ($svc['description'])
-                                    <p class="mt-2 text-[15px] leading-relaxed text-[#14163F]/65 line-clamp-3">{{ \Illuminate\Support\Str::limit($svc['description'], 130) }}</p>
-                                @endif
-
-                                <div class="mt-auto pt-5 flex items-center justify-between gap-3">
-                                    <div class="flex flex-wrap gap-2">
-                                        @if ($svc['from'])
-                                            <span class="rounded-full bg-[#E6F7FC] px-3 py-1 text-xs font-semibold text-[#0B7A9E]">From KES {{ number_format($svc['from']) }}</span>
-                                        @endif
-                                        @if ($svc['turnaround'])
-                                            <span class="rounded-full bg-[#F1F3F9] px-3 py-1 text-xs font-semibold text-[#14163F]/65">{{ $svc['turnaround'] }}</span>
-                                        @endif
-                                    </div>
-                                    <span class="shrink-0 w-9 h-9 rounded-full bg-[#14163F] text-white flex items-center justify-center group-hover:bg-[#0B8DB5] transition-colors" aria-hidden="true">
-                                        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                                    </span>
-                                </div>
-                            </div>
-                        </a>
-                    </li>
-                @endforeach
-            </ul>
-
-            <div class="mt-6 px-5 sm:px-0 flex items-center gap-5">
-                <div class="relative flex-1 h-1 rounded-full bg-[#14163F]/10 overflow-hidden" aria-hidden="true">
-                    <span class="absolute inset-y-0 w-1/3 rounded-full bg-[#0EA5C6] transition-[left] duration-150" :style="'left:' + (progress * 66.66) + '%'"></span>
-                </div>
-                <a href="/services" class="shrink-0 text-sm font-semibold text-[#14163F] border-b-2 border-[#0EA5C6] pb-0.5 hover:text-[#0B8DB5] transition-colors">All services &amp; prices</a>
-            </div>
-        </div>
-
-        <div class="max-w-6xl mx-auto px-5 sm:px-8 mt-10 flex" data-reveal>
-            <a href="{{ $orderHref }}" class="{{ $btnPrimary }} w-full sm:w-auto">{{ $ctaPrimary }}</a>
-        </div>
-    </section>
-
-    {{-- ================= GALLERY STRIP (from the admin photo list, 5+ photos) ================= --}}
-    @if (count($stripPhotos) > 0)
-        <section class="bg-white py-10 sm:py-14 fm-strip overflow-hidden" aria-label="Photo gallery">
-            <div class="fm-marquee flex gap-3 sm:gap-4">
-                @foreach ([1, 2] as $copy)
-                    @foreach ($stripPhotos as $p)
-                        <div class="shrink-0 w-40 h-28 sm:w-60 sm:h-40 rounded-2xl overflow-hidden bg-[#E6F7FC]" @if ($copy === 2) aria-hidden="true" @endif>
-                            <img src="{{ $p['src'] }}" alt="{{ $copy === 1 ? $p['alt'] : '' }}" loading="lazy" decoding="async" class="w-full h-full object-cover">
                         </div>
                     @endforeach
-                @endforeach
+                </div>
             </div>
-        </section>
-    @endif
+        </div>
+    </section>
+
+    {{-- ================= 2. TRUST: counts left, review book right ================= --}}
+    <section class="bg-white">
+        <div class="max-w-6xl mx-auto px-5 sm:px-8 pt-2 pb-14 sm:pb-20 grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+
+            {{-- Counts --}}
+            <div class="lg:col-span-6" data-reveal>
+                <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[#14163F] max-w-md">{{ $trustHeading }}</h2>
+                <dl class="mt-7 grid grid-cols-3 divide-x divide-[#14163F]/10">
+                    @foreach ($stats as $stat)
+                        <div class="flex flex-col-reverse px-3 sm:px-6 first:pl-0">
+                            <dt class="mt-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.12em] text-[#14163F]/50">{{ $stat['label'] }}</dt>
+                            <dd class="font-extrabold tracking-[-0.03em] leading-none tabular-nums text-[#14163F]" style="font-size: clamp(1.9rem, 6.5vw, 3.1rem);" x-data="animatedNumber({{ $stat['value'] }})">
+                                <span x-text="value">{{ $stat['value'] }}</span><span class="text-[#0EA5C6]">+</span>
+                            </dd>
+                        </div>
+                    @endforeach
+                </dl>
+            </div>
+
+            {{-- Review book --}}
+            <div class="lg:col-span-6" data-reveal style="--rd: 120ms;">
+                @if ($reviewCount > 0)
+                    <div x-data="reviewBook({{ $reviewCount }})"
+                        @mouseenter="paused = true" @mouseleave="paused = false"
+                        @focusin="paused = true" @focusout="paused = false"
+                        class="w-full max-w-md lg:max-w-none lg:ml-auto">
+
+                        <div class="flex items-center justify-between gap-3 mb-3">
+                            <p class="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0B7A9E]">{{ $revHeading }}</p>
+                            @if ($ratingAvg)
+                                <p class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14163F]/70">
+                                    <svg class="w-3.5 h-3.5 text-[#FBBC04]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{!! $star !!}</svg>
+                                    {{ number_format($ratingAvg, 1) }} &middot; {{ number_format($ratingCount) }} {{ \Illuminate\Support\Str::plural('review', $ratingCount) }}
+                                </p>
+                            @endif
+                        </div>
+
+                        <div class="pr-3 pb-3">
+                            <div class="relative h-[176px] sm:h-[164px] cursor-pointer" style="perspective: 1400px;" @click="next()">
+                                @foreach ($testimonials as $i => $t)
+                                    @php
+                                        $first = \Illuminate\Support\Str::before(trim($t->name), ' ');
+                                        try { $when = \Illuminate\Support\Carbon::parse($t->created_at)->diffForHumans(); } catch (\Throwable $e) { $when = ''; }
+                                    @endphp
+                                    <figure class="fm-page absolute inset-0 flex flex-col bg-white border border-[#DDEFF6] border-l-[6px] border-l-[#14163F] rounded-[3px] p-4 sm:p-5 shadow-[0_10px_26px_-18px_rgba(20,22,63,0.5)]"
+                                        style="z-index: {{ $reviewCount - $i }};"
+                                        :style="pageStyle({{ $i }})"
+                                        :class="{ 'is-flip': pos({{ $i }}) === 0 && flipping }"
+                                        :aria-hidden="pos({{ $i }}) !== 0 ? 'true' : 'false'">
+                                        <div class="flex items-center justify-between gap-3">
+                                            <div class="flex items-center gap-3 min-w-0">
+                                                <span class="shrink-0 w-9 h-9 rounded-full bg-[#E6F7FC] text-[#0B7A9E] text-sm font-bold flex items-center justify-center">{{ mb_strtoupper(mb_substr(trim($t->name), 0, 1)) }}</span>
+                                                <div class="min-w-0">
+                                                    <p class="text-sm font-semibold text-[#14163F] truncate">{{ $first }}</p>
+                                                    @if ($when)<p class="text-xs text-[#14163F]/50">{{ $when }}</p>@endif
+                                                </div>
+                                            </div>
+                                            <div class="flex gap-0.5 shrink-0" aria-label="{{ (int) $t->rating }} out of 5">
+                                                @for ($s = 1; $s <= 5; $s++)
+                                                    <svg class="w-4 h-4 {{ $s <= (int) $t->rating ? 'text-[#FBBC04]' : 'text-slate-200' }}" viewBox="0 0 24 24" fill="currentColor">{!! $star !!}</svg>
+                                                @endfor
+                                            </div>
+                                        </div>
+                                        <blockquote class="mt-3 text-[15px] leading-snug text-[#14163F]/80 line-clamp-3">{{ \Illuminate\Support\Str::limit($t->comment, 150) }}</blockquote>
+                                        <figcaption class="mt-auto pt-2 text-[11px] font-semibold uppercase tracking-wider text-[#14163F]/40">Verified customer</figcaption>
+                                    </figure>
+                                @endforeach
+                            </div>
+                        </div>
+
+                        @if ($reviewCount > 1)
+                            <div class="flex items-center justify-between mt-1">
+                                <div class="flex items-center gap-1.5" aria-hidden="true">
+                                    @foreach ($testimonials as $i => $t)
+                                        <span class="h-1 rounded-full transition-all duration-300" :class="cur === {{ $i }} ? 'w-6 bg-[#0EA5C6]' : 'w-1.5 bg-[#14163F]/20'"></span>
+                                    @endforeach
+                                </div>
+                                <button type="button" @click="next()" class="text-xs font-semibold text-[#14163F] hover:text-[#0B8DB5] transition-colors">Next review &rarr;</button>
+                            </div>
+                        @endif
+                    </div>
+                @else
+                    <div class="w-full max-w-md lg:max-w-none lg:ml-auto">
+                        <p class="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0B7A9E] mb-3">{{ $revHeading }}</p>
+                        <div class="relative h-[150px] flex flex-col justify-center bg-white border border-[#DDEFF6] border-l-[6px] border-l-[#14163F] rounded-[3px] p-5">
+                            <p class="text-base font-semibold text-[#14163F]">Be the first to review us</p>
+                            <p class="mt-1 text-sm text-[#14163F]/65">Place an order, then share your experience from your dashboard.</p>
+                            <a href="{{ $orderHref }}" class="mt-3 text-sm font-semibold text-[#0B8DB5] hover:underline">Request an order &rarr;</a>
+                        </div>
+                    </div>
+                @endif
+            </div>
+        </div>
+    </section>
+
+    {{-- ================= 3. SERVICES (animated water background + slider) ================= --}}
+    <section id="services" class="relative overflow-hidden bg-gradient-to-b from-[#DDF3FA] via-[#CFEEF7] to-[#E4F6FB] pt-24 sm:pt-32 pb-24 sm:pb-32 scroll-mt-16" x-data="slider()">
+
+        {{-- Animated background: drifting light, rising bubbles, flowing waves --}}
+        <div class="absolute inset-0 pointer-events-none" aria-hidden="true">
+            <span class="fm-blob" style="left:-8%; top:8%; width:340px; height:340px; background:#7DD3F0; --bx:90px; --by:-50px; animation-duration:24s;"></span>
+            <span class="fm-blob" style="right:-10%; top:34%; width:380px; height:380px; background:#A5E4F3; --bx:-80px; --by:60px; animation-duration:30s;"></span>
+            <span class="fm-blob" style="left:28%; bottom:-10%; width:320px; height:320px; background:#B8EBDD; --bx:70px; --by:-70px; animation-duration:27s;"></span>
+            @foreach ($bubblesSmall as [$bx, $bs, $bd, $bl, $extra])
+                <span class="fm-bubble {{ $extra ? 'hidden sm:block' : '' }}" style="left: {{ $bx }}%; width: {{ $bs }}px; height: {{ $bs }}px; --dur: {{ $bd }}s; --rise: -760px; animation-delay: -{{ $bl }}s;"></span>
+            @endforeach
+        </div>
+        <div class="absolute top-0 inset-x-0 rotate-180">{!! $wave('#ffffff') !!}</div>
+        <div class="absolute bottom-0 inset-x-0">{!! $wave('#ffffff') !!}</div>
+
+        <div class="relative z-10">
+            <div class="max-w-6xl mx-auto px-5 sm:px-8">
+                <div class="flex flex-wrap items-end justify-between gap-6" data-reveal>
+                    <div class="max-w-2xl">
+                        <p class="{{ $eyebrow }}">{{ $svEyebrow }}</p>
+                        <h2 class="mt-3 {{ $h2Class }}" style="{{ $h2Style }}">
+                            <span class="text-[#0B8DB5]">{{ $svHigh }}</span> {{ $svRest }}
+                        </h2>
+                        <p class="mt-4 text-base leading-relaxed text-[#14163F]/70">{{ $svDesc }}</p>
+                    </div>
+
+                    <div class="hidden sm:flex items-center gap-2">
+                        <button type="button" @click="go(-1)" :disabled="!canPrev" aria-label="Previous services"
+                            class="w-11 h-11 rounded-[3px] border border-[#14163F]/20 bg-white flex items-center justify-center text-[#14163F] hover:border-[#0EA5C6] disabled:opacity-35 disabled:cursor-not-allowed transition">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 6l-6 6 6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                        <button type="button" @click="go(1)" :disabled="!canNext" aria-label="Next services"
+                            class="w-11 h-11 rounded-[3px] border border-[#14163F]/20 bg-white flex items-center justify-center text-[#14163F] hover:border-[#0EA5C6] disabled:opacity-35 disabled:cursor-not-allowed transition">
+                            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            {{-- Track bleeds to the screen edge on phones so the next card peeks in --}}
+            <div class="mt-8 sm:mt-10 max-w-6xl mx-auto sm:px-8">
+                <ul x-ref="track" @scroll.passive="update()"
+                    class="fm-noscroll flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-smooth px-5 sm:px-0 scroll-px-5 pb-3">
+                    @foreach ($serviceRows as $i => $svc)
+                        <li data-card class="snap-start shrink-0 w-[82%] sm:w-[calc(50%-8px)] lg:w-[calc(33.333%-11px)]">
+                            <a href="{{ $svc['id'] ? '/service?id=' . $svc['id'] : '/services' }}"
+                                class="fm-card group relative h-full flex flex-col overflow-hidden rounded-[3px] bg-white border border-white shadow-[0_18px_38px_-26px_rgba(11,141,181,0.7)] hover:-translate-y-1 transition-transform duration-300 outline-none focus-visible:ring-2 focus-visible:ring-[#0EA5C6]">
+
+                                <span class="fm-fill"></span>
+
+                                <div class="relative z-10 aspect-[16/11] overflow-hidden">
+                                    @if ($svc['image'])
+                                        <img src="{{ $svc['image'] }}" alt="{{ $svc['name'] }} in Kitengela" loading="lazy" decoding="async" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700">
+                                    @else
+                                        <div class="relative w-full h-full overflow-hidden" style="background: {{ $tints[$i % 4] }};">
+                                            <span class="absolute -right-10 -top-10 w-44 h-44 rounded-full border-[16px] border-white/70"></span>
+                                            @foreach ($tileBubbles as [$tx, $ts, $td, $tl])
+                                                <span class="fm-bubble" style="left: {{ $tx }}%; width: {{ $ts }}px; height: {{ $ts }}px; --dur: {{ $td }}s; --rise: -230px; bottom: -30px; animation-delay: -{{ $tl }}s;"></span>
+                                            @endforeach
+                                        </div>
+                                    @endif
+                                    <span class="absolute left-3 top-3 rounded-[2px] bg-white/90 px-2 py-0.5 text-[11px] font-bold tabular-nums text-[#14163F]">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</span>
+                                </div>
+
+                                <div class="relative z-10 flex-1 flex flex-col p-5">
+                                    <h3 class="text-lg sm:text-xl font-extrabold tracking-tight text-[#14163F]">{{ $svc['name'] }}</h3>
+                                    @if ($svc['description'])
+                                        <p class="mt-2 text-[15px] leading-relaxed text-[#14163F]/65 line-clamp-3">{{ \Illuminate\Support\Str::limit($svc['description'], 130) }}</p>
+                                    @endif
+
+                                    <div class="mt-auto pt-5 flex items-center justify-between gap-3">
+                                        <div class="flex flex-wrap gap-2">
+                                            @if ($svc['from'])
+                                                <span class="rounded-[2px] bg-[#E6F7FC] group-hover:bg-white px-2.5 py-1 text-xs font-semibold text-[#0B7A9E] transition-colors">From KES {{ number_format($svc['from']) }}</span>
+                                            @endif
+                                            @if ($svc['turnaround'])
+                                                <span class="rounded-[2px] bg-[#F1F3F9] group-hover:bg-white px-2.5 py-1 text-xs font-semibold text-[#14163F]/65 transition-colors">{{ $svc['turnaround'] }}</span>
+                                            @endif
+                                        </div>
+                                        <span class="shrink-0 w-9 h-9 rounded-[3px] bg-[#14163F] text-white flex items-center justify-center group-hover:bg-[#0B8DB5] transition-colors" aria-hidden="true">
+                                            <svg class="w-4 h-4 group-hover:translate-x-0.5 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                                        </span>
+                                    </div>
+                                </div>
+                            </a>
+                        </li>
+                    @endforeach
+                </ul>
+
+                <div class="mt-6 px-5 sm:px-0 flex items-center gap-5">
+                    <div class="relative flex-1 h-1 rounded-full bg-[#14163F]/10 overflow-hidden" aria-hidden="true">
+                        <span class="absolute inset-y-0 w-1/3 rounded-full bg-[#0B8DB5] transition-[left] duration-150" :style="'left:' + (progress * 66.66) + '%'"></span>
+                    </div>
+                    <a href="/services" class="shrink-0 text-sm font-semibold text-[#14163F] border-b-2 border-[#0B8DB5] pb-0.5 hover:text-[#0B8DB5] transition-colors">All services &amp; prices</a>
+                </div>
+            </div>
+
+            <div class="max-w-6xl mx-auto px-5 sm:px-8 mt-10 flex" data-reveal>
+                <a href="{{ $orderHref }}" class="{{ $btnPrimary }} w-full sm:w-auto">{{ $ctaPrimary }}</a>
+            </div>
+        </div>
+    </section>
 
     {{-- ================= 4. HOW IT WORKS ================= --}}
     <section id="how" class="bg-white py-16 sm:py-24 scroll-mt-16">
@@ -644,27 +716,19 @@
                 <p class="mt-4 text-base leading-relaxed text-[#14163F]/65">{{ $howDesc }}</p>
             </div>
 
-            {{-- Vertical timeline on phones, four columns on desktop --}}
-            <ol class="relative mt-12 grid gap-8 lg:grid-cols-4 lg:gap-6">
-                <span class="lg:hidden absolute left-6 top-6 bottom-6 w-px bg-gradient-to-b from-[#BFE6F2] to-transparent" aria-hidden="true"></span>
-                <span class="hidden lg:block absolute top-6 left-[6%] right-[6%] border-t border-dashed border-[#0EA5C6]/40" aria-hidden="true"></span>
-
+            <ol class="mt-12 grid gap-8 sm:grid-cols-2 lg:grid-cols-4 lg:gap-8">
                 @foreach ($steps as $i => $step)
-                    <li class="relative flex lg:block gap-5" data-reveal style="--rd: {{ $i * 90 }}ms;">
-                        <div class="relative z-10 shrink-0 w-12 h-12 rounded-full bg-[#E6F7FC] border-4 border-white shadow-[0_8px_20px_-10px_rgba(11,141,181,0.6)] text-[#0B8DB5] flex items-center justify-center">
-                            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{!! $step['icon'] !!}</svg>
-                        </div>
-                        <div class="lg:mt-5">
-                            <p class="text-xs font-semibold tabular-nums text-[#0B7A9E]">Step {{ $i + 1 }}</p>
-                            <h3 class="mt-1 text-lg sm:text-xl font-extrabold tracking-tight text-[#14163F]">{{ $step['t'] }}</h3>
-                            <p class="mt-1.5 text-[15px] leading-relaxed text-[#14163F]/65">{{ $step['d'] }}</p>
-                        </div>
+                    <li class="relative border-t border-[#14163F]/15 pt-6" data-reveal style="--rd: {{ $i * 90 }}ms;">
+                        <span class="absolute -top-px left-0 h-[2px] w-12 bg-[#0EA5C6]" aria-hidden="true"></span>
+                        <p class="text-4xl font-extrabold tabular-nums text-[#0B8DB5]">{{ str_pad($i + 1, 2, '0', STR_PAD_LEFT) }}</p>
+                        <h3 class="mt-4 text-lg font-extrabold tracking-tight text-[#14163F]">{{ $step['t'] }}</h3>
+                        <p class="mt-2 text-[15px] leading-relaxed text-[#14163F]/65">{{ $step['d'] }}</p>
                     </li>
                 @endforeach
             </ol>
 
             {{-- Tracked-stages strip --}}
-            <div class="mt-14 rounded-3xl bg-[#F4FBFD] border border-[#DDEFF6] px-4 sm:px-8 py-6 sm:py-7" data-reveal>
+            <div class="mt-14 border-t border-[#14163F]/10 pt-8" data-reveal>
                 <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 mb-7">
                     <p class="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#0B7A9E]">Every order, tracked</p>
                     <a href="{{ $orderHref }}" class="text-sm font-semibold text-[#14163F] hover:text-[#0B8DB5] transition-colors">Follow yours in your dashboard &rarr;</a>
@@ -692,13 +756,13 @@
 
             @if ($whyImage)
                 <div class="relative order-first" data-reveal>
-                    <span class="absolute -left-3 -bottom-3 w-full h-full rounded-[2rem] bg-[#CDEEF7]" aria-hidden="true"></span>
-                    <div class="relative aspect-[5/4] sm:aspect-[4/3] lg:aspect-[4/5] rounded-[2rem] overflow-hidden bg-white ring-4 ring-white">
+                    <span class="absolute -left-3 -bottom-3 w-full h-full rounded-[3px] bg-[#CDEEF7]" aria-hidden="true"></span>
+                    <div class="relative aspect-[5/4] sm:aspect-[4/3] lg:aspect-[4/5] rounded-[3px] overflow-hidden bg-white">
                         <img src="{{ $whyImage }}" alt="Laundry and dry cleaning care in Kitengela - FreshMark" loading="lazy" decoding="async" class="w-full h-full object-cover">
                     </div>
                 </div>
             @else
-                <div class="relative order-first rounded-[2rem] bg-[#14163F] text-white p-8 sm:p-10 min-h-[260px] lg:min-h-[420px] flex flex-col justify-between overflow-hidden" data-reveal>
+                <div class="relative order-first rounded-[3px] bg-[#14163F] text-white p-8 sm:p-10 min-h-[260px] lg:min-h-[420px] flex flex-col justify-between overflow-hidden" data-reveal>
                     @foreach ($bubblesSmall as [$bx, $bs, $bd, $bl, $extra])
                         <span class="fm-bubble" style="left: {{ $bx }}%; width: {{ $bs }}px; height: {{ $bs }}px; --dur: {{ $bd }}s; --rise: -440px; animation-delay: -{{ $bl }}s; opacity: .8;"></span>
                     @endforeach
@@ -719,7 +783,7 @@
                 <div class="mt-8 space-y-6">
                     @foreach ($whys as $why)
                         <div class="flex gap-4">
-                            <span class="shrink-0 w-11 h-11 rounded-2xl bg-white border border-[#DDEFF6] text-[#0B8DB5] flex items-center justify-center shadow-sm">
+                            <span class="shrink-0 w-11 h-11 rounded-[3px] bg-white border border-[#DDEFF6] text-[#0B8DB5] flex items-center justify-center">
                                 <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{!! $why['icon'] !!}</svg>
                             </span>
                             <div>
@@ -735,37 +799,8 @@
         </div>
     </section>
 
-    {{-- ================= 6. CUSTOMER WORDS (real reviews only) ================= --}}
-    @if ($testimonials->isNotEmpty())
-        <section class="bg-white py-16 sm:py-24">
-            <div class="max-w-6xl mx-auto px-5 sm:px-8">
-                <div data-reveal>
-                    <p class="{{ $eyebrow }}">{{ $revEyebrow }}</p>
-                    <h2 class="mt-3 {{ $h2Class }}" style="{{ $h2Style }}">{{ $revHeading }}</h2>
-                </div>
-
-                <div class="fm-noscroll mt-10 -mx-5 px-5 sm:mx-0 sm:px-0 flex md:grid md:grid-cols-3 gap-4 sm:gap-6 overflow-x-auto md:overflow-visible snap-x snap-mandatory scroll-px-5">
-                    @foreach ($testimonials as $t)
-                        <figure class="snap-start shrink-0 w-[84%] sm:w-[60%] md:w-auto rounded-3xl bg-[#F4FBFD] border border-[#DDEFF6] p-6 flex flex-col" data-reveal style="--rd: {{ $loop->index * 90 }}ms;">
-                            <div class="flex gap-0.5 text-[#0EA5C6]" aria-label="{{ (int) $t->rating }} out of 5">
-                                @for ($s = 1; $s <= 5; $s++)
-                                    <svg class="w-4 h-4 {{ $s <= (int) $t->rating ? 'fill-current' : 'fill-slate-200' }}" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
-                                @endfor
-                            </div>
-                            <blockquote class="mt-4 text-[17px] font-semibold leading-snug tracking-tight text-[#14163F]">&ldquo;{{ \Illuminate\Support\Str::limit($t->comment, 170) }}&rdquo;</blockquote>
-                            <figcaption class="mt-auto pt-5 flex items-center gap-3 text-sm font-semibold text-[#14163F]">
-                                <span class="w-8 h-8 rounded-full bg-white border border-[#DDEFF6] flex items-center justify-center text-xs text-[#0B8DB5]">{{ mb_strtoupper(mb_substr(trim($t->name), 0, 1)) }}</span>
-                                {{ \Illuminate\Support\Str::before(trim($t->name), ' ') }}
-                            </figcaption>
-                        </figure>
-                    @endforeach
-                </div>
-            </div>
-        </section>
-    @endif
-
-    {{-- ================= 7. FAQ ================= --}}
-    <section id="faq" class="bg-white {{ $testimonials->isNotEmpty() ? 'pb-16 sm:pb-24' : 'py-16 sm:py-24' }} scroll-mt-16">
+    {{-- ================= 6. FAQ ================= --}}
+    <section id="faq" class="bg-white py-16 sm:py-24 scroll-mt-16">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 grid lg:grid-cols-12 gap-8 lg:gap-16">
             <div class="lg:col-span-4" data-reveal>
                 <p class="{{ $eyebrow }}">{{ $faqEyebrow }}</p>
@@ -775,18 +810,18 @@
 
             <div class="lg:col-span-8 space-y-3" x-data="{ open: 0 }">
                 @foreach ($faqs as $i => $faq)
-                    <div class="rounded-2xl border transition-colors" :class="open === {{ $i }} ? 'bg-[#F4FBFD] border-[#BFE6F2]' : 'bg-white border-[#14163F]/10'" data-reveal style="--rd: {{ $i * 50 }}ms;">
+                    <div class="rounded-[3px] border transition-colors" :class="open === {{ $i }} ? 'bg-[#F4FBFD] border-[#BFE6F2]' : 'bg-white border-[#14163F]/12'" data-reveal style="--rd: {{ $i * 50 }}ms;">
                         <h3>
                             <button type="button" @click="open = open === {{ $i }} ? null : {{ $i }}"
                                 :aria-expanded="open === {{ $i }}" aria-controls="faq-{{ $i }}"
                                 class="w-full flex items-center justify-between gap-4 px-5 py-4 min-h-[56px] text-left">
                                 <span class="text-[15px] sm:text-base font-bold tracking-tight text-[#14163F]">{{ $faq['q'] }}</span>
-                                <span class="shrink-0 w-7 h-7 rounded-full bg-white border border-[#14163F]/10 flex items-center justify-center text-[#0B8DB5] transition-transform duration-300" :class="open === {{ $i }} ? 'rotate-45' : ''" aria-hidden="true">
+                                <span class="shrink-0 w-7 h-7 rounded-[3px] bg-white border border-[#14163F]/10 flex items-center justify-center text-[#0B8DB5] transition-transform duration-300" :class="open === {{ $i }} ? 'rotate-45' : ''" aria-hidden="true">
                                     <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
                                 </span>
                             </button>
                         </h3>
-                        <div id="faq-{{ $i }}" x-show="open === {{ $i }}" x-collapse.duration.250ms @if ($i > 0) style="display: none;" @endif>
+                        <div id="faq-{{ $i }}" x-show="open === {{ $i }}" x-transition.opacity.duration.200ms @if ($i > 0) style="display: none;" @endif>
                             <p class="px-5 pb-5 pr-12 text-[15px] leading-relaxed text-[#14163F]/70">{{ $faq['a'] }}</p>
                         </div>
                     </div>
@@ -795,7 +830,7 @@
         </div>
     </section>
 
-    {{-- ================= 8. FINAL CALL ================= --}}
+    {{-- ================= 7. FINAL CALL ================= --}}
     <section class="relative overflow-hidden bg-[#14163F] text-white">
         <div class="absolute top-0 inset-x-0 rotate-180">{!! $wave('#ffffff') !!}</div>
 
@@ -816,7 +851,7 @@
 
             <div class="mt-9 flex flex-col sm:flex-row gap-3">
                 <a href="{{ $orderHref }}" class="{{ $btnPrimary }}">{{ $ctaPrimary }}</a>
-                <a href="/services" class="inline-flex items-center justify-center h-12 px-7 rounded-full border border-white/35 hover:bg-white hover:text-[#14163F] text-white text-sm font-semibold transition">{{ $ctaSecondary }}</a>
+                <a href="/services" class="inline-flex items-center justify-center h-12 px-7 rounded-[3px] border border-white/35 hover:bg-white hover:text-[#14163F] text-white text-sm font-semibold transition">{{ $ctaSecondary }}</a>
             </div>
 
             <div class="mt-12 pt-8 border-t border-white/15 flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-x-10 gap-y-3 text-sm">
@@ -856,6 +891,35 @@
             close() {
                 this.show = false;
                 try { sessionStorage.setItem('fm_promo_seen', '1'); } catch (e) { /* storage blocked */ }
+            }
+        }));
+
+        // Review book: the top page turns over its spine, then drops to the back of the stack
+        Alpine.data('reviewBook', (count) => ({
+            n: count,
+            cur: 0,
+            flipping: false,
+            paused: false,
+            init() {
+                const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                if (this.n < 2 || reduced) return;
+                setInterval(() => { if (!this.paused && !document.hidden) this.next(); }, 5500);
+            },
+            pos(i) { return (i - this.cur + this.n) % this.n; },
+            next() {
+                if (this.flipping || this.n < 2) return;
+                this.flipping = true;
+                setTimeout(() => { this.cur = (this.cur + 1) % this.n; this.flipping = false; }, 820);
+            },
+            pageStyle(i) {
+                const p = this.pos(i);
+                let t = 'none', o = 1;
+                if (p === 0) t = this.flipping ? 'rotateY(-178deg)' : 'none';
+                else if (p === 1) t = 'translate(6px, 5px)';
+                else { t = 'translate(12px, 10px)'; if (p >= 3) o = 0; }
+                // The page that just turned snaps to the back without animating
+                const snap = p === this.n - 1 && this.n > 1 ? 'transition: none;' : '';
+                return 'transform: ' + t + '; opacity: ' + o + '; z-index: ' + (this.n - p) + ';' + snap;
             }
         }));
 
