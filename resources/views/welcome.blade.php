@@ -141,6 +141,12 @@
         $ratingCount = \Illuminate\Support\Facades\DB::table('reviews')->count();
         if ($ratingCount > 0) {
             $ratingAvg = round((float) \Illuminate\Support\Facades\DB::table('reviews')->avg('rating'), 1);
+
+            $cols = ['reviews.id', 'reviews.rating', 'reviews.comment', 'reviews.created_at', 'customers.name'];
+            if (\Illuminate\Support\Facades\Schema::hasColumn('customers', 'avatar')) {
+                $cols[] = 'customers.avatar';
+            }
+
             $testimonials = \Illuminate\Support\Facades\DB::table('reviews')
                 ->join('customers', 'customers.id', '=', 'reviews.customer_id')
                 ->whereNotNull('reviews.comment')
@@ -148,13 +154,38 @@
                 ->where('reviews.rating', '>=', 4)
                 ->orderByDesc('reviews.created_at')
                 ->limit(6)
-                ->select('reviews.rating', 'reviews.comment', 'reviews.created_at', 'customers.name')
+                ->select($cols)
                 ->get();
         }
     } catch (\Throwable $e) {
         \Log::error('Homepage reviews load failed: ' . $e->getMessage());
     }
     $reviewCount = $testimonials->count();
+
+    // Photos you drop into public/images/reviewers/ (optional)
+    $avatarPool = [];
+    try {
+        foreach (glob(public_path('images/reviewers/*.{jpg,jpeg,png,webp}'), GLOB_BRACE) ?: [] as $f) {
+            $avatarPool[] = asset('images/reviewers/' . basename($f));
+        }
+        sort($avatarPool);
+    } catch (\Throwable $e) {
+        $avatarPool = [];
+    }
+
+    $reviewCards = $testimonials->map(function ($t) use ($avatarPool, $resolveUrl) {
+        $photo = $resolveUrl($t->avatar ?? null);
+        if (! $photo && count($avatarPool)) {
+            $photo = $avatarPool[abs(crc32((string) $t->id)) % count($avatarPool)];
+        }
+        return [
+            'name'    => \Illuminate\Support\Str::before(trim($t->name), ' '),
+            'initial' => mb_strtoupper(mb_substr(trim($t->name), 0, 1)),
+            'rating'  => max(0, min(5, (int) $t->rating)),
+            'text'    => \Illuminate\Support\Str::limit(trim($t->comment), 110),
+            'photo'   => $photo,
+        ];
+    })->values();
 
     /* ---- Editable text blocks (CMS keys, with defaults) ---- */
     $trustHeading = $cfg('trust_heading', 'Trusted by families and businesses in Kitengela');
@@ -384,14 +415,14 @@
     @keyframes fmUp   { from { transform: translateY(0); }    to { transform: translateY(-50%); } }
     @keyframes fmDown { from { transform: translateY(-50%); } to { transform: translateY(0); } }
 
-    /* ---- Review book: the top page turns over its left spine ---- */
-    .fm-page {
-        transform-origin: left center;
-        backface-visibility: hidden; -webkit-backface-visibility: hidden;
-        transition: transform .8s cubic-bezier(.45, .05, .25, 1), opacity .6s ease, box-shadow .8s ease;
+    /* ---- Review cards: cyan to orange, as in the design ---- */
+    .fm-rcard {
+        background: linear-gradient(90deg, #04B8EF 0%, #3FA3B8 22%, #8A8670 52%, #D2692F 80%, #FF5A06 100%);
+        transform-origin: 0 100%;
+        box-shadow: 0 18px 34px -22px rgba(20, 22, 63, .55);
+        transition: transform .65s cubic-bezier(.4, .1, .2, 1), opacity .5s ease;
         will-change: transform;
     }
-    .fm-page.is-flip { box-shadow: 22px 10px 34px -14px rgba(20, 22, 63, .4); }
 
     /* ---- Service cards: water rises on hover ---- */
     .fm-fill {
@@ -422,7 +453,7 @@
         .fm-bubble, .fm-wave, .fm-blob, .fm-col, .fm-stage-dot, .fm-stage-label, .fm-line-fill { animation: none !important; }
         .fm-bubble { display: none; }
         .fm-copy-2 { display: none; }
-        .fm-page, .fm-fill { transition: none; }
+        .fm-rcard, .fm-fill { transition: none; }
         .fm-js [data-reveal] { opacity: 1; transform: none; transition: none; }
         .fm-stage-label { opacity: 1; }
         .fm-line-fill { display: none; }
@@ -507,18 +538,21 @@
         </div>
     </section>
 
-    {{-- ================= 2. TRUST: counts left, review book right ================= --}}
+        {{-- ================= 2. TRUST: counts left, cascading review cards right ================= --}}
     <section class="bg-white">
         <div class="max-w-6xl mx-auto px-5 sm:px-8 pt-2 pb-14 sm:pb-20 grid lg:grid-cols-12 gap-10 lg:gap-14 items-center">
 
             {{-- Counts --}}
-            <div class="lg:col-span-6" data-reveal>
-                <h2 class="text-lg sm:text-xl font-bold tracking-tight text-[#14163F] max-w-md">{{ $trustHeading }}</h2>
-                <dl class="mt-7 grid grid-cols-3 divide-x divide-[#14163F]/10">
+            <div class="lg:col-span-5" data-reveal>
+                <h2 class="text-base sm:text-lg font-bold tracking-tight text-[#14163F] max-w-sm">{{ $trustHeading }}</h2>
+
+                <dl class="mt-6 grid grid-cols-3 gap-3 sm:gap-6">
                     @foreach ($stats as $stat)
-                        <div class="flex flex-col-reverse px-3 sm:px-6 first:pl-0">
-                            <dt class="mt-2 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.12em] text-[#14163F]/50">{{ $stat['label'] }}</dt>
-                            <dd class="font-extrabold tracking-[-0.03em] leading-none tabular-nums text-[#14163F]" style="font-size: clamp(1.9rem, 6.5vw, 3.1rem);" x-data="animatedNumber({{ $stat['value'] }})">
+                        <div class="flex flex-col-reverse border-t-2 border-[#0EA5C6]/40 pt-3">
+                            <dt class="mt-1.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-[0.1em] leading-snug text-[#14163F]/50">{{ $stat['label'] }}</dt>
+                            <dd class="whitespace-nowrap font-extrabold tracking-[-0.03em] leading-none tabular-nums text-[#14163F]"
+                                style="font-size: clamp(1.75rem, 5.4vw, 2.5rem);"
+                                x-data="animatedNumber({{ $stat['value'] }})">
                                 <span x-text="value">{{ $stat['value'] }}</span><span class="text-[#0EA5C6]">+</span>
                             </dd>
                         </div>
@@ -526,82 +560,71 @@
                 </dl>
             </div>
 
-            {{-- Review book --}}
-            <div class="lg:col-span-6" data-reveal style="--rd: 120ms;">
-                @if ($reviewCount > 0)
-                    <div x-data="reviewBook({{ $reviewCount }})"
+            {{-- Review cards (cards only, no heading) --}}
+            <div class="lg:col-span-7" data-reveal style="--rd: 120ms;">
+                @if ($reviewCards->count() > 0)
+                    <div x-data="reviewFan({{ $reviewCards->count() }})"
                         @mouseenter="paused = true" @mouseleave="paused = false"
                         @focusin="paused = true" @focusout="paused = false"
-                        class="w-full max-w-md lg:max-w-none lg:ml-auto">
+                        class="w-full max-w-md lg:max-w-[30rem] lg:ml-auto">
 
-                        <div class="flex items-center justify-between gap-3 mb-3">
-                            <p class="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0B7A9E]">{{ $revHeading }}</p>
-                            @if ($ratingAvg)
-                                <p class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14163F]/70">
-                                    <svg class="w-3.5 h-3.5 text-[#FBBC04]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">{!! $star !!}</svg>
-                                    {{ number_format($ratingAvg, 1) }} &middot; {{ number_format($ratingCount) }} {{ \Illuminate\Support\Str::plural('review', $ratingCount) }}
-                                </p>
-                            @endif
-                        </div>
+                        {{-- Stage height = front card + room for the two fanned cards behind it --}}
+                        <div class="relative h-[212px] sm:h-[256px] cursor-pointer select-none" @click="next()" role="group" aria-label="Customer reviews">
+                            @foreach ($reviewCards as $i => $r)
+                                <figure class="fm-rcard absolute inset-x-0 bottom-0 h-[84px] sm:h-[108px] flex items-center gap-3 sm:gap-4 px-3.5 sm:px-5 rounded-[18px] sm:rounded-[22px] text-white overflow-hidden"
+                                    style="z-index: {{ $reviewCards->count() - $i }};"
+                                    :style="cardStyle({{ $i }})"
+                                    :aria-hidden="base({{ $i }}) !== 0 ? 'true' : 'false'">
 
-                        <div class="pr-3 pb-3">
-                            <div class="relative h-[176px] sm:h-[164px] cursor-pointer" style="perspective: 1400px;" @click="next()">
-                                @foreach ($testimonials as $i => $t)
-                                    @php
-                                        $first = \Illuminate\Support\Str::before(trim($t->name), ' ');
-                                        try { $when = \Illuminate\Support\Carbon::parse($t->created_at)->diffForHumans(); } catch (\Throwable $e) { $when = ''; }
-                                    @endphp
-                                    <figure class="fm-page absolute inset-0 flex flex-col bg-white border border-[#DDEFF6] border-l-[6px] border-l-[#14163F] rounded-[3px] p-4 sm:p-5 shadow-[0_10px_26px_-18px_rgba(20,22,63,0.5)]"
-                                        style="z-index: {{ $reviewCount - $i }};"
-                                        :style="pageStyle({{ $i }})"
-                                        :class="{ 'is-flip': pos({{ $i }}) === 0 && flipping }"
-                                        :aria-hidden="pos({{ $i }}) !== 0 ? 'true' : 'false'">
-                                        <div class="flex items-center justify-between gap-3">
-                                            <div class="flex items-center gap-3 min-w-0">
-                                                <span class="shrink-0 w-9 h-9 rounded-full bg-[#E6F7FC] text-[#0B7A9E] text-sm font-bold flex items-center justify-center">{{ mb_strtoupper(mb_substr(trim($t->name), 0, 1)) }}</span>
-                                                <div class="min-w-0">
-                                                    <p class="text-sm font-semibold text-[#14163F] truncate">{{ $first }}</p>
-                                                    @if ($when)<p class="text-xs text-[#14163F]/50">{{ $when }}</p>@endif
-                                                </div>
-                                            </div>
-                                            <div class="flex gap-0.5 shrink-0" aria-label="{{ (int) $t->rating }} out of 5">
-                                                @for ($s = 1; $s <= 5; $s++)
-                                                    <svg class="w-4 h-4 {{ $s <= (int) $t->rating ? 'text-[#FBBC04]' : 'text-slate-200' }}" viewBox="0 0 24 24" fill="currentColor">{!! $star !!}</svg>
-                                                @endfor
-                                            </div>
+                                    {{-- Photo with orange ring --}}
+                                    <span class="shrink-0 w-[52px] h-[52px] sm:w-[68px] sm:h-[68px] rounded-full p-[2px] bg-[#FF5A06]">
+                                        @if ($r['photo'])
+                                            <img src="{{ $r['photo'] }}" alt="{{ $r['name'] }}" loading="lazy" decoding="async" class="w-full h-full rounded-full object-cover bg-[#5f5a63]">
+                                        @else
+                                            <span class="w-full h-full rounded-full bg-white/90 text-[#14163F] text-lg sm:text-2xl font-bold flex items-center justify-center">{{ $r['initial'] }}</span>
+                                        @endif
+                                    </span>
+
+                                    {{-- Stars, divider and the review --}}
+                                    <div class="flex-1 min-w-0 text-right">
+                                        <div class="flex justify-end gap-0.5" aria-label="{{ $r['rating'] }} out of 5">
+                                            @for ($s = 1; $s <= 5; $s++)
+                                                <svg class="w-[12px] h-[12px] sm:w-[16px] sm:h-[16px]" viewBox="0 0 24 24" stroke-linejoin="round"
+                                                    @if ($s <= $r['rating']) fill="#fff" stroke="#fff" @else fill="none" stroke="#fff" stroke-width="1.6" @endif>{!! $star !!}</svg>
+                                            @endfor
                                         </div>
-                                        <blockquote class="mt-3 text-[15px] leading-snug text-[#14163F]/80 line-clamp-3">{{ \Illuminate\Support\Str::limit($t->comment, 150) }}</blockquote>
-                                        <figcaption class="mt-auto pt-2 text-[11px] font-semibold uppercase tracking-wider text-[#14163F]/40">Verified customer</figcaption>
-                                    </figure>
-                                @endforeach
-                            </div>
+                                        <div class="mt-1 h-px w-full bg-white/80"></div>
+                                        <blockquote class="mt-1 text-[11.5px] sm:text-[14px] leading-snug font-medium line-clamp-2">{{ $r['text'] }}</blockquote>
+                                        <figcaption class="mt-0.5 text-[9px] sm:text-[10px] font-semibold uppercase tracking-wider text-white/75">{{ $r['name'] }}</figcaption>
+                                    </div>
+                                </figure>
+                            @endforeach
                         </div>
 
-                        @if ($reviewCount > 1)
-                            <div class="flex items-center justify-between mt-1">
+                        @if ($reviewCards->count() > 1)
+                            <div class="flex items-center justify-between mt-2">
                                 <div class="flex items-center gap-1.5" aria-hidden="true">
-                                    @foreach ($testimonials as $i => $t)
-                                        <span class="h-1 rounded-full transition-all duration-300" :class="cur === {{ $i }} ? 'w-6 bg-[#0EA5C6]' : 'w-1.5 bg-[#14163F]/20'"></span>
+                                    @foreach ($reviewCards as $i => $r)
+                                        <span class="h-1 rounded-full transition-all duration-300" :class="cur === {{ $i }} ? 'w-6 bg-[#FF5A06]' : 'w-1.5 bg-[#14163F]/20'"></span>
                                     @endforeach
                                 </div>
-                                <button type="button" @click="next()" class="text-xs font-semibold text-[#14163F] hover:text-[#0B8DB5] transition-colors">Next review &rarr;</button>
+                                <button type="button" @click.stop="next()" class="text-xs font-semibold text-[#14163F] hover:text-[#0B8DB5] transition-colors">Next review &rarr;</button>
                             </div>
                         @endif
                     </div>
                 @else
-                    <div class="w-full max-w-md lg:max-w-none lg:ml-auto">
-                        <p class="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#0B7A9E] mb-3">{{ $revHeading }}</p>
-                        <div class="relative h-[150px] flex flex-col justify-center bg-white border border-[#DDEFF6] border-l-[6px] border-l-[#14163F] rounded-[3px] p-5">
-                            <p class="text-base font-semibold text-[#14163F]">Be the first to review us</p>
-                            <p class="mt-1 text-sm text-[#14163F]/65">Place an order, then share your experience from your dashboard.</p>
-                            <a href="{{ $orderHref }}" class="mt-3 text-sm font-semibold text-[#0B8DB5] hover:underline">Request an order &rarr;</a>
+                    <div class="w-full max-w-md lg:max-w-[30rem] lg:ml-auto">
+                        <div class="fm-rcard flex flex-col justify-center min-h-[96px] rounded-[18px] sm:rounded-[22px] px-5 sm:px-6 py-4 text-white">
+                            <p class="text-sm sm:text-base font-semibold">Be the first to review us</p>
+                            <p class="mt-0.5 text-xs sm:text-sm text-white/85">Place an order, then share your experience from your dashboard.</p>
+                            <a href="{{ $orderHref }}" class="mt-1.5 text-xs sm:text-sm font-semibold underline underline-offset-4">Request an order &rarr;</a>
                         </div>
                     </div>
                 @endif
             </div>
         </div>
     </section>
-
+    
     {{-- ================= 3. SERVICES (animated water background + slider) ================= --}}
     <section id="services" class="relative overflow-hidden bg-gradient-to-b from-[#DDF3FA] via-[#CFEEF7] to-[#E4F6FB] pt-24 sm:pt-32 pb-24 sm:pb-32 scroll-mt-16" x-data="slider()">
 
@@ -894,8 +917,8 @@
             }
         }));
 
-        // Review book: the top page turns over its spine, then drops to the back of the stack
-        Alpine.data('reviewBook', (count) => ({
+        // Review cards: the front card leaves every 3 seconds and the fanned cards move forward
+        Alpine.data('reviewFan', (count) => ({
             n: count,
             cur: 0,
             flipping: false,
@@ -903,23 +926,25 @@
             init() {
                 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
                 if (this.n < 2 || reduced) return;
-                setInterval(() => { if (!this.paused && !document.hidden) this.next(); }, 5500);
+                setInterval(() => { if (!this.paused && !document.hidden) this.next(); }, 3000);
             },
-            pos(i) { return (i - this.cur + this.n) % this.n; },
+            base(i) { return (i - this.cur + this.n) % this.n; },
             next() {
                 if (this.flipping || this.n < 2) return;
                 this.flipping = true;
-                setTimeout(() => { this.cur = (this.cur + 1) % this.n; this.flipping = false; }, 820);
+                setTimeout(() => { this.cur = (this.cur + 1) % this.n; this.flipping = false; }, 650);
             },
-            pageStyle(i) {
-                const p = this.pos(i);
-                let t = 'none', o = 1;
-                if (p === 0) t = this.flipping ? 'rotateY(-178deg)' : 'none';
-                else if (p === 1) t = 'translate(6px, 5px)';
-                else { t = 'translate(12px, 10px)'; if (p >= 3) o = 0; }
-                // The page that just turned snaps to the back without animating
-                const snap = p === this.n - 1 && this.n > 1 ? 'transition: none;' : '';
-                return 'transform: ' + t + '; opacity: ' + o + '; z-index: ' + (this.n - p) + ';' + snap;
+            cardStyle(i) {
+                const b = this.base(i);
+                const exit = b === 0 && this.flipping;
+                const eff = this.flipping && b > 0 ? b - 1 : b;
+                const p = Math.min(eff, 2);
+                const fan = ['none', 'translate(4%, -100%) rotate(12deg)', 'translate(9%, -142%) rotate(23deg)'];
+                const t = exit ? 'translate(28px, -22px) rotate(3deg)' : fan[p];
+                const hidden = exit || eff >= 3;
+                // The card that just left snaps to the back without animating
+                const snap = !this.flipping && b === this.n - 1 && this.n > 1;
+                return 'transform:' + t + ';opacity:' + (hidden ? 0 : 1) + ';z-index:' + (this.n - b) + ';' + (snap ? 'transition:none;' : '');
             }
         }));
 
